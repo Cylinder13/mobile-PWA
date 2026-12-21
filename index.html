@@ -88,27 +88,87 @@
 </div>
 <script>
 const LS_CFG = 'hsr_gh_cfg_v1';
-const LS_DS = 'hsr_gh_ds_v1';
-const LS_BASE = 'hsr_gh_base_v1';
-const LS_DIRTY = 'hsr_gh_dirty_v1';
+const LS_PATHS = 'hsr_gh_paths_v2';
+const LS_OLD_DS = 'hsr_gh_ds_v1';
+const LS_OLD_BASE = 'hsr_gh_base_v1';
+const LS_OLD_DIRTY = 'hsr_gh_dirty_v1';
 
-const ST_LABEL = {verified_auto:'검토 완료(자동)',verified_human:'검토 완료(수동)',pending_review:'검토 대기',failed:'실패',not_verified:'미검토'};
-const S = {
-  cfg: loadJSON(LS_CFG, {owner:'', repo:'', branch:'main', path:'profiles/default/final.json', token:'', base_sha:'', last_synced_at:''}),
-  ds: loadJSON(LS_DS, null),
-  base: loadJSON(LS_BASE, null),
-  dirty: Number(localStorage.getItem(LS_DIRTY) || '0'),
-  idx: 0, view: 'card', editing: false, showChoices: true,
+const normPath = p => (String(p||'profiles/default/final.json').trim().replace(/^\/+/,'') || 'profiles/default/final.json');
+const dbKey = (kind, path) => `hsr_db_v2::${kind}::${normPath(path)}`;
+const dbLabel = p => {
+  const parts = normPath(p).split('/');
+  if(parts.length >= 2 && parts[0] === 'profiles') return parts[1];
+  return parts[parts.length - 1] || p;
 };
 
+const ST_LABEL = {verified_auto:'검토 완료(자동)',verified_human:'검토 완료(수동)',pending_review:'검토 대기',failed:'실패',not_verified:'미검토'};
 function loadJSON(k, fallback){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):fallback; }catch(_){ return fallback; } }
+
+const _initCfg = loadJSON(LS_CFG, {owner:'', repo:'', branch:'main', path:'profiles/default/final.json', token:'', base_sha:'', last_synced_at:''});
+_initCfg.path = normPath(_initCfg.path);
+const _initPaths = Array.from(new Set([...(loadJSON(LS_PATHS, []) || []), _initCfg.path]));
+
+// Migrate legacy v1 single-DB cache into per-path storage once
+if(!localStorage.getItem(dbKey('ds', _initCfg.path)) && localStorage.getItem(LS_OLD_DS)){
+  try{
+    localStorage.setItem(dbKey('ds', _initCfg.path), localStorage.getItem(LS_OLD_DS));
+    if(localStorage.getItem(LS_OLD_BASE)) localStorage.setItem(dbKey('base', _initCfg.path), localStorage.getItem(LS_OLD_BASE));
+    localStorage.setItem(dbKey('meta', _initCfg.path), JSON.stringify({
+      base_sha: _initCfg.base_sha || '',
+      dirty: Number(localStorage.getItem(LS_OLD_DIRTY) || '0'),
+      last_synced_at: _initCfg.last_synced_at || ''
+    }));
+  }catch(_){}
+}
+
+function loadDbMeta(path){
+  return loadJSON(dbKey('meta', path), {base_sha:'', dirty:0, last_synced_at:''});
+}
+const _initMeta = loadDbMeta(_initCfg.path);
+
+const S = {
+  cfg: _initCfg,
+  paths: _initPaths,
+  ds: loadJSON(dbKey('ds', _initCfg.path), null),
+  base: loadJSON(dbKey('base', _initCfg.path), null),
+  dirty: Number(_initMeta.dirty || 0),
+  idx: 0, view: 'card', editing: false, showChoices: true,
+};
+S.cfg.base_sha = _initMeta.base_sha || '';
+S.cfg.last_synced_at = _initMeta.last_synced_at || '';
+
 function saveState(){
   try{
+    const p = normPath(S.cfg.path);
+    S.cfg.path = p;
+    if(!S.paths.includes(p)) S.paths.push(p);
     localStorage.setItem(LS_CFG, JSON.stringify(S.cfg));
-    if(S.ds) localStorage.setItem(LS_DS, JSON.stringify(S.ds));
-    if(S.base) localStorage.setItem(LS_BASE, JSON.stringify(S.base));
-    localStorage.setItem(LS_DIRTY, String(S.dirty));
+    localStorage.setItem(LS_PATHS, JSON.stringify(S.paths));
+    if(S.ds) localStorage.setItem(dbKey('ds', p), JSON.stringify(S.ds));
+    else localStorage.removeItem(dbKey('ds', p));
+    if(S.base) localStorage.setItem(dbKey('base', p), JSON.stringify(S.base));
+    else localStorage.removeItem(dbKey('base', p));
+    localStorage.setItem(dbKey('meta', p), JSON.stringify({
+      base_sha: S.cfg.base_sha || '',
+      dirty: Number(S.dirty || 0),
+      last_synced_at: S.cfg.last_synced_at || ''
+    }));
   }catch(_){}
+}
+function switchDbPath(newPath){
+  saveState();
+  const p = normPath(newPath);
+  S.cfg.path = p;
+  if(!S.paths.includes(p)) S.paths.push(p);
+  const meta = loadDbMeta(p);
+  S.ds = loadJSON(dbKey('ds', p), null);
+  S.base = loadJSON(dbKey('base', p), null);
+  S.dirty = Number(meta.dirty || 0);
+  S.cfg.base_sha = meta.base_sha || '';
+  S.cfg.last_synced_at = meta.last_synced_at || '';
+  S.idx = 0; S.editing = false;
+  saveState();
+  render();
 }
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = sec => { const v=Math.max(0, Number(sec)||0); return `${String(Math.floor(v/60)).padStart(2,'0')}:${String(Math.floor(v%60)).padStart(2,'0')}`; };
@@ -146,7 +206,7 @@ function updateHeader(){
   const done = subs.filter(x => effStatus(x)==='verified_human').length;
   const pct = subs.length ? Math.round(done/subs.length*100) : 0;
   document.getElementById('progFill').style.width = pct+'%';
-  document.getElementById('progTxt').textContent = `수동 완료 ${done}/${subs.length}`;
+  document.getElementById('progTxt').textContent = `${dbLabel(S.cfg.path)} · ${done}/${subs.length}`;
   const sb = document.getElementById('syncBtn');
   if(!S.cfg.owner || !S.cfg.repo || !S.cfg.token){
     sb.textContent = '동기화 설정'; sb.className = 'sync-pill';
@@ -307,17 +367,42 @@ function render(){
 }
 
 // GitHub Contents API helpers
-function ghUrl(includeRef){
+function ghToken(){
+  return (S.cfg.token||'').trim().replace(/[^\x20-\x7E]/g,'');
+}
+function ghUrl(pathOverride, includeRef){
   const owner = encodeURIComponent((S.cfg.owner||'').trim());
   const repo = encodeURIComponent((S.cfg.repo||'').trim());
-  const p = (S.cfg.path||'profiles/default/final.json').replace(/^\/+/, '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  const rawP = pathOverride != null ? pathOverride : (S.cfg.path||'profiles/default/final.json');
+  const p = rawP.replace(/^\/+/, '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
   return `https://api.github.com/repos/${owner}/${repo}/contents/${p}` + (includeRef && S.cfg.branch ? `?ref=${encodeURIComponent(S.cfg.branch.trim())}` : '');
 }
-function ghHeaders(){
-  return {'Accept':'application/vnd.github+json','Authorization':`Bearer ${S.cfg.token}`,'X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'};
+function ghHeaders(isWrite, acceptRaw){
+  const h = {
+    'Accept': acceptRaw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json',
+    'Authorization': `Bearer ${ghToken()}`,
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  if(isWrite) h['Content-Type'] = 'application/json';
+  return h;
+}
+function friendlyFetchErr(err){
+  const m = String(err && err.message || err);
+  if(/failed to fetch|load failed|networkerror/i.test(m)){
+    return '네트워크 요청 실패(Failed to fetch): 인터넷 연결, owner/repo/토큰 오타, 또는 file://로 직접 열었는지 확인하세요.';
+  }
+  return m;
+}
+async function ghListProfiles(){
+  const r = await fetch(ghUrl('profiles', true), {headers:ghHeaders(false, false)});
+  if(r.status === 404) return [];
+  if(!r.ok) throw new Error(`DB 목록 조회 실패 (${r.status})`);
+  const items = await r.json();
+  if(!Array.isArray(items)) return [];
+  return items.filter(x => x.type === 'dir').map(x => `profiles/${x.name}/final.json`);
 }
 async function ghPullRaw(){
-  const r = await fetch(ghUrl(true), {headers:ghHeaders()});
+  const r = await fetch(ghUrl(null, true), {headers:ghHeaders(false, false)});
   if(r.status === 404) return {ds:null, sha:null};
   if(!r.ok) throw new Error(`GitHub 조회 실패 (${r.status})`);
   const body = await r.json();
@@ -327,11 +412,11 @@ async function ghPullRaw(){
     const bytes = new Uint8Array(bin.length);
     for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
     text = new TextDecoder('utf-8').decode(bytes);
-  } else if(body.download_url){
-    const r2 = await fetch(body.download_url, {headers:{'Authorization':`Bearer ${S.cfg.token}`}});
-    text = await r2.text();
   } else {
-    throw new Error('파일 내용을 읽을 수 없습니다.');
+    // 1MB 초과 파일은 raw.githubusercontent.com CORS 오류 방지를 위해 api.github.com raw 헤더로 재조회
+    const r2 = await fetch(ghUrl(null, true), {headers:ghHeaders(false, true)});
+    if(!r2.ok) throw new Error(`대용량 파일 조회 실패 (${r2.status})`);
+    text = await r2.text();
   }
   return {ds: JSON.parse(text), sha: body.sha};
 }
@@ -340,9 +425,9 @@ async function ghPushRaw(ds, sha){
   const bytes = new TextEncoder().encode(jsonStr);
   let bin = '';
   for(let i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
-  const payload = {message:`mobile sync (${new Date().toISOString()})`, content:btoa(bin), branch:S.cfg.branch||'main'};
+  const payload = {message:`mobile sync (${normPath(S.cfg.path)})`, content:btoa(bin), branch:(S.cfg.branch||'main').trim()};
   if(sha) payload.sha = sha;
-  const r = await fetch(ghUrl(false), {method:'PUT', headers:ghHeaders(), body:JSON.stringify(payload)});
+  const r = await fetch(ghUrl(null, false), {method:'PUT', headers:ghHeaders(true, false), body:JSON.stringify(payload)});
   if(r.status===409 || r.status===422) return {conflict:true};
   if(!r.ok) throw new Error(`GitHub 업로드 실패 (${r.status})`);
   const b = await r.json();
@@ -386,7 +471,13 @@ function openSyncSheet(){
     <input id="cOwner" placeholder="GitHub 소유자(ID)" value="${esc(S.cfg.owner)}">
     <input id="cRepo" placeholder="비공개 저장소 이름" value="${esc(S.cfg.repo)}">
     <input id="cBranch" placeholder="브랜치 (기본: main)" value="${esc(S.cfg.branch||'main')}">
-    <input id="cPath" placeholder="파일 경로 (예: profiles/default/final.json)" value="${esc(S.cfg.path||'profiles/default/final.json')}">
+    <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
+      <select id="cPathSel" style="flex:1;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px">
+        ${S.paths.map(p => `<option value="${esc(p)}" ${p===normPath(S.cfg.path)?'selected':''}>${esc(dbLabel(p))} (${esc(p)})</option>`).join('')}
+      </select>
+      <button class="btn sm" id="mListDb" type="button">DB 목록</button>
+    </div>
+    <input id="cPath" placeholder="또는 직접 입력 (예: profiles/default/final.json)" value="${esc(S.cfg.path||'profiles/default/final.json')}">
     <input id="cToken" type="password" placeholder="Fine-grained PAT 토큰" value="${esc(S.cfg.token)}">
     <div style="font-size:11.5px;color:var(--mute);margin-top:6px">토큰은 이 기기 브라우저에만 저장됩니다. 미동기화: <b>${S.dirty}건</b></div>
     <div style="display:flex;gap:8px;margin-top:12px">
@@ -396,15 +487,40 @@ function openSyncSheet(){
     <div id="mMsg" style="margin-top:10px;font-size:12.5px"></div>
   </div>`;
   document.body.appendChild(bg);
+  const msg = bg.querySelector('#mMsg');
+  const sel = bg.querySelector('#cPathSel');
+  const cPath = bg.querySelector('#cPath');
   const saveCfg = () => {
     S.cfg.owner = bg.querySelector('#cOwner').value.trim();
     S.cfg.repo = bg.querySelector('#cRepo').value.trim();
     S.cfg.branch = bg.querySelector('#cBranch').value.trim() || 'main';
-    S.cfg.path = bg.querySelector('#cPath').value.trim() || 'profiles/default/final.json';
     S.cfg.token = bg.querySelector('#cToken').value.trim();
-    saveState();
+    const nextPath = normPath(cPath.value);
+    if(nextPath !== normPath(S.cfg.path)){
+      switchDbPath(nextPath);
+    } else {
+      saveState();
+    }
   };
-  const msg = bg.querySelector('#mMsg');
+  sel.onchange = () => {
+    cPath.value = sel.value;
+    switchDbPath(sel.value);
+    msg.innerHTML = `<span style="color:var(--ok)">DB 전환됨: <b>${esc(dbLabel(sel.value))}</b></span>`;
+  };
+  bg.querySelector('#mListDb').onclick = async () => {
+    try{
+      saveCfg();
+      msg.textContent = 'GitHub에서 DB 폴더 목록을 불러오는 중...';
+      const found = await ghListProfiles();
+      if(!found.length){ msg.textContent = 'profiles/ 폴더가 없거나 비어 있습니다.'; return; }
+      found.forEach(p => { if(!S.paths.includes(p)) S.paths.push(p); });
+      saveState();
+      sel.innerHTML = S.paths.map(p => `<option value="${esc(p)}" ${p===normPath(S.cfg.path)?'selected':''}>${esc(dbLabel(p))} (${esc(p)})</option>`).join('');
+      msg.innerHTML = `<span style="color:var(--ok)">DB ${found.length}개를 찾았어요. 위 드롭다운에서 선택하세요.</span>`;
+    }catch(err){
+      msg.innerHTML = `<span style="color:#ff7b72">${esc(friendlyFetchErr(err))}</span>`;
+    }
+  };
   bg.onclick = e => { if(e.target===bg) bg.remove(); };
   bg.querySelector('#mClose').onclick = () => bg.remove();
 
@@ -454,7 +570,7 @@ function openSyncSheet(){
         S.cfg.last_synced_at = new Date().toISOString();
         saveState(); render(); toast('충돌 해결 완료'); bg.remove();
       };
-    }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(err.message)}</span>`; }
+    }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(friendlyFetchErr(err))}</span>`; }
   };
 
   bg.querySelector('#mPush').onclick = async () => {
@@ -467,7 +583,7 @@ function openSyncSheet(){
       S.cfg.base_sha = r.sha || ''; S.cfg.last_synced_at = new Date().toISOString();
       S.base = JSON.parse(JSON.stringify(S.ds));
       S.dirty = 0; saveState(); updateHeader(); toast('GitHub 업로드 완료!'); bg.remove();
-    }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(err.message)}</span>`; }
+    }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(friendlyFetchErr(err))}</span>`; }
   };
 }
 
