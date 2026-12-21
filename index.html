@@ -104,6 +104,46 @@ const dbLabel = p => {
 const ST_LABEL = {verified_auto:'검토 완료(자동)',verified_human:'검토 완료(수동)',pending_review:'검토 대기',failed:'실패',not_verified:'미검토'};
 function loadJSON(k, fallback){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):fallback; }catch(_){ return fallback; } }
 
+// IndexedDB storage for large final.json (>2MB exceeds 5MB localStorage limit on mobile)
+const IDB_NAME = 'hsr_mobile_db_v1';
+const IDB_STORE = 'kv';
+let _idbPromise = null;
+function openIDB(){
+  if(_idbPromise) return _idbPromise;
+  _idbPromise = new Promise((resolve, reject) => {
+    if(typeof indexedDB === 'undefined'){ reject(new Error('no idb')); return; }
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => { if(!req.result.objectStoreNames.contains(IDB_STORE)) req.result.createObjectStore(IDB_STORE); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return _idbPromise;
+}
+async function idbGet(key){
+  try{
+    const db = await openIDB();
+    return await new Promise((res, rej) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const r = tx.objectStore(IDB_STORE).get(key);
+      r.onsuccess = () => res(r.result ?? null);
+      r.onerror = () => rej(r.error);
+    });
+  }catch(_){ return null; }
+}
+async function idbSet(key, val){
+  try{
+    const db = await openIDB();
+    await new Promise((res, rej) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      const st = tx.objectStore(IDB_STORE);
+      const r = (val === null || val === undefined) ? st.delete(key) : st.put(val, key);
+      r.onsuccess = () => res();
+      r.onerror = () => rej(r.error);
+    });
+    return true;
+  }catch(_){ return false; }
+}
+
 const _initCfg = loadJSON(LS_CFG, {owner:'', repo:'', branch:'main', path:'profiles/default/final.json', token:'', base_sha:'', last_synced_at:''});
 _initCfg.path = normPath(_initCfg.path);
 const _initPaths = Array.from(new Set([...(loadJSON(LS_PATHS, []) || []), _initCfg.path]));
@@ -138,22 +178,32 @@ S.cfg.base_sha = _initMeta.base_sha || '';
 S.cfg.last_synced_at = _initMeta.last_synced_at || '';
 
 function saveState(){
+  const p = normPath(S.cfg.path);
+  S.cfg.path = p;
+  if(!S.paths.includes(p)) S.paths.push(p);
   try{
-    const p = normPath(S.cfg.path);
-    S.cfg.path = p;
-    if(!S.paths.includes(p)) S.paths.push(p);
     localStorage.setItem(LS_CFG, JSON.stringify(S.cfg));
     localStorage.setItem(LS_PATHS, JSON.stringify(S.paths));
-    if(S.ds) localStorage.setItem(dbKey('ds', p), JSON.stringify(S.ds));
-    else localStorage.removeItem(dbKey('ds', p));
-    if(S.base) localStorage.setItem(dbKey('base', p), JSON.stringify(S.base));
-    else localStorage.removeItem(dbKey('base', p));
     localStorage.setItem(dbKey('meta', p), JSON.stringify({
       base_sha: S.cfg.base_sha || '',
       dirty: Number(S.dirty || 0),
-      last_synced_at: S.cfg.last_synced_at || ''
+      last_synced_at: S.cfg.last_synced_at || '',
+      count: (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles.length : 0
     }));
   }catch(_){}
+  // 대용량 DB 본문은 IndexedDB에 저장 (localStorage 5MB 한도 초과 방지)
+  idbSet(dbKey('ds', p), S.ds || null);
+  idbSet(dbKey('base', p), S.base || null);
+}
+async function hydrateDb(path){
+  const p = normPath(path);
+  const ds = (await idbGet(dbKey('ds', p))) || loadJSON(dbKey('ds', p), null);
+  const base = (await idbGet(dbKey('base', p))) || loadJSON(dbKey('base', p), null);
+  if(normPath(S.cfg.path) === p){
+    S.ds = ds;
+    S.base = base;
+    render();
+  }
 }
 function switchDbPath(newPath){
   saveState();
@@ -169,6 +219,7 @@ function switchDbPath(newPath){
   S.idx = 0; S.editing = false;
   saveState();
   render();
+  hydrateDb(p);
 }
 const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const fmt = sec => { const v=Math.max(0, Number(sec)||0); return `${String(Math.floor(v/60)).padStart(2,'0')}:${String(Math.floor(v%60)).padStart(2,'0')}`; };
@@ -228,7 +279,7 @@ function render(){
     dock.style.display='none';
     app.innerHTML = `<div class="card" style="text-align:center;padding:28px 16px">
       <b style="font-size:16px">불러온 DB가 없습니다</b>
-      <div style="color:var(--mute);font-size:13px;margin-top:8px">오른쪽 위 <b>[동기화 설정]</b>에서 비공개 GitHub 저장소와 토큰을 입력한 뒤 <b>[받아오기 · 병합]</b>을 누르세요.</div>
+      <div style="color:var(--mute);font-size:13px;margin-top:8px">오른쪽 위 <b>[동기화 설정]</b>에서 <b>[DB 목록]</b>으로 DB를 고른 뒤 <b>[받아오기 · 병합]</b>을 누르세요.</div>
       <button class="btn pri" id="openSyncEmpty" style="margin-top:16px">GitHub 연결하기</button>
     </div>`;
     document.getElementById('openSyncEmpty').onclick = openSyncSheet;
@@ -505,7 +556,8 @@ function openSyncSheet(){
   sel.onchange = () => {
     cPath.value = sel.value;
     switchDbPath(sel.value);
-    msg.innerHTML = `<span style="color:var(--ok)">DB 전환됨: <b>${esc(dbLabel(sel.value))}</b></span>`;
+    const m = loadDbMeta(sel.value);
+    msg.innerHTML = `<span style="color:var(--ok)">DB 전환됨: <b>${esc(dbLabel(sel.value))}</b>${m.count ? ` (캐시 ${m.count}건)` : ' — 아래 [받아오기 · 병합]을 누르세요'}</span>`;
   };
   bg.querySelector('#mListDb').onclick = async () => {
     try{
@@ -530,12 +582,17 @@ function openSyncSheet(){
       msg.textContent = '원격 파일 불러오는 중...';
       const {ds:remote, sha} = await ghPullRaw();
       if(!remote){ msg.innerHTML = '<span style="color:#ff7b72">원격 파일이 없습니다. 먼저 PC에서 올리기 하세요.</span>'; return; }
+      const remoteSubs = Array.isArray(remote.subtitles) ? remote.subtitles : [];
+      if(!remoteSubs.length){
+        msg.innerHTML = `<span style="color:#ff7b72">파일을 받았지만 대사(subtitles)가 0건입니다. 경로(${esc(normPath(S.cfg.path))})를 확인하세요.</span>`;
+        return;
+      }
       const {merged, conflicts} = merge3(S.ds, remote, S.base);
       S.ds = merged; S.cfg.base_sha = sha || '';
       if(!conflicts.length){
         S.base = JSON.parse(JSON.stringify(merged));
         S.dirty = 0; S.cfg.last_synced_at = new Date().toISOString();
-        saveState(); render(); toast('동기화·병합 완료!'); bg.remove();
+        saveState(); render(); toast(`동기화 완료 · ${merged.subtitles.length.toLocaleString()}건`); bg.remove();
         return;
       }
       saveState(); render();
@@ -597,6 +654,7 @@ document.getElementById('jumpBtn').onclick = () => {
 };
 document.getElementById('syncBtn').onclick = openSyncSheet;
 render();
+hydrateDb(S.cfg.path);
 
 if('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
   window.addEventListener('load', () => {
