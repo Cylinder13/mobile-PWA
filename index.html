@@ -1,0 +1,492 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<title>스타레일 DB 모바일</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--card2:#1f2630;--line:#30363d;--text:#e6edf3;--mute:#8b949e;--pri:#58a6ff;--ok:#3fb950;--warn:#d29922;--bad:#f85149}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{margin:0;background:#010409;color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","Malgun Gothic",sans-serif;display:flex;justify-content:center;min-height:100vh}
+  .phone{width:100%;max-width:480px;min-height:100vh;background:var(--bg);display:flex;flex-direction:column;position:relative;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+  header{position:sticky;top:0;z-index:20;background:rgba(22,27,34,.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:10px 12px}
+  .top-row{display:flex;align-items:center;gap:8px}
+  .title{font-weight:700;font-size:15px}
+  .sync-pill{margin-left:auto;font-size:11px;padding:4px 10px;border-radius:999px;background:rgba(210,153,34,.18);color:#e3b341;border:1px solid rgba(210,153,34,.35);cursor:pointer;font-weight:600}
+  .sync-pill.ok{background:rgba(63,185,80,.16);color:#56d364;border-color:rgba(63,185,80,.35)}
+  .prog-wrap{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--mute)}
+  .prog-bar{flex:1;height:6px;background:var(--card2);border-radius:999px;overflow:hidden}
+  .prog-fill{height:100%;background:linear-gradient(90deg,var(--pri),#56d364);transition:width .25s}
+  .nav-pills{display:flex;gap:6px;margin-top:8px}
+  .btn{background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer}
+  .btn:disabled{opacity:.4;cursor:not-allowed}
+  .btn.sm{padding:5px 9px;font-size:12px;border-radius:7px}
+  .btn.pri{background:var(--pri);color:#06121e;border-color:var(--pri)}
+  .btn.ok{background:rgba(63,185,80,.2);color:#56d364;border-color:rgba(63,185,80,.45)}
+  .btn.warn{background:rgba(210,153,34,.2);color:#e3b341;border-color:rgba(210,153,34,.45)}
+  .btn.on{border-color:var(--pri);color:#79c0ff;background:rgba(88,166,255,.15)}
+  main{flex:1;padding:12px 12px 88px;overflow-y:auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+  .meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--mute)}
+  .st-dot{display:inline-block;width:11px;height:11px;border-radius:50%;flex-shrink:0}
+  .st-verified_auto{background:#3fb950}
+  .st-verified_human{background:#58a6ff}
+  .st-pending_review{background:#d29922}
+  .st-failed{background:#f85149}
+  .st-not_verified{background:#6e7681}
+  .yt-btn{margin-left:auto;text-decoration:none;font-size:12px;color:#ff7b72;background:rgba(248,81,73,.14);border:1px solid rgba(248,81,73,.35);padding:4px 9px;border-radius:7px;font-weight:600}
+  .spk-row{display:flex;align-items:center;gap:6px;margin-top:12px}
+  .spk-name{font-size:16px;font-weight:800;color:#fff}
+  .b-orig{font-size:10.5px;background:rgba(163,113,247,.22);color:#d2a8ff;padding:2px 6px;border-radius:999px;font-weight:600}
+  .b-chk{font-size:10.5px;background:rgba(139,148,158,.15);color:#c9d1d9;padding:2px 6px;border-radius:6px;border:1px solid var(--line)}
+  .dialogue{font-size:19px;line-height:1.65;margin-top:12px;padding:14px 12px;background:var(--bg);border:1px solid var(--line);border-radius:11px;min-height:92px;word-break:keep-all}
+  ruby{ruby-position:over}
+  rt{font-size:.62em;color:var(--pri);font-weight:600}
+  .edit-box{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+  .edit-box input,.edit-box textarea{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--pri);border-radius:9px;padding:9px 11px;font-size:15px;font-family:inherit}
+  .tool-bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .sw{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.25);cursor:pointer;padding:0}
+  .choice-box{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+  .c-opt{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin-top:7px;font-size:13.5px}
+  .c-br{margin:5px 0 0 12px;padding-left:8px;border-left:2px solid var(--pri);font-size:12.5px;color:var(--mute)}
+  .list-item{background:var(--card);border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-bottom:8px;cursor:pointer}
+  .list-item.cur{border-color:var(--pri);background:rgba(88,166,255,.08)}
+  .dock{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:480px;background:rgba(22,27,34,.97);backdrop-filter:blur(8px);border-top:1px solid var(--line);padding:10px 12px;display:flex;gap:7px;z-index:25}
+  .dock .btn{flex:1;padding:11px 4px;font-size:13.5px;text-align:center}
+  .modal-bg{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.68);display:flex;align-items:flex-end;justify-content:center}
+  .sheet{width:100%;max-width:480px;max-height:86vh;overflow-y:auto;background:var(--card);border-top-left-radius:18px;border-top-right-radius:18px;border:1px solid var(--line);padding:16px}
+  .sheet input{width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:14px;margin-top:6px}
+  .conflict-card{background:var(--bg);border:1px solid var(--warn);border-radius:10px;padding:10px;margin-top:8px;font-size:12.5px}
+  .toast{position:fixed;top:66px;left:50%;transform:translateX(-50%);z-index:60;background:var(--card2);border:1px solid var(--pri);color:#fff;padding:7px 14px;border-radius:999px;font-size:12.5px;box-shadow:0 8px 20px rgba(0,0,0,.45)}
+</style>
+</head>
+<body>
+<div class="phone">
+  <header>
+    <div class="top-row">
+      <div class="title">스타레일 DB 모바일</div>
+      <button class="sync-pill" id="syncBtn">동기화 설정</button>
+    </div>
+    <div class="prog-wrap">
+      <div class="prog-bar"><div class="prog-fill" id="progFill" style="width:0%"></div></div>
+      <span id="progTxt">0 / 0</span>
+    </div>
+    <div class="nav-pills">
+      <button class="btn sm on" id="tabCard">카드 검토</button>
+      <button class="btn sm" id="tabList">목록</button>
+      <button class="btn sm" id="jumpBtn" style="margin-left:auto">첫 미검토</button>
+    </div>
+  </header>
+  <main id="app"></main>
+  <div class="dock" id="dock"></div>
+</div>
+<script>
+const LS_CFG = 'hsr_gh_cfg_v1';
+const LS_DS = 'hsr_gh_ds_v1';
+const LS_BASE = 'hsr_gh_base_v1';
+const LS_DIRTY = 'hsr_gh_dirty_v1';
+
+const ST_LABEL = {verified_auto:'검토 완료(자동)',verified_human:'검토 완료(수동)',pending_review:'검토 대기',failed:'실패',not_verified:'미검토'};
+const S = {
+  cfg: loadJSON(LS_CFG, {owner:'', repo:'', branch:'main', path:'profiles/default/final.json', token:'', base_sha:'', last_synced_at:''}),
+  ds: loadJSON(LS_DS, null),
+  base: loadJSON(LS_BASE, null),
+  dirty: Number(localStorage.getItem(LS_DIRTY) || '0'),
+  idx: 0, view: 'card', editing: false, showChoices: true,
+};
+
+function loadJSON(k, fallback){ try{ const v=localStorage.getItem(k); return v?JSON.parse(v):fallback; }catch(_){ return fallback; } }
+function saveState(){
+  try{
+    localStorage.setItem(LS_CFG, JSON.stringify(S.cfg));
+    if(S.ds) localStorage.setItem(LS_DS, JSON.stringify(S.ds));
+    if(S.base) localStorage.setItem(LS_BASE, JSON.stringify(S.base));
+    localStorage.setItem(LS_DIRTY, String(S.dirty));
+  }catch(_){}
+}
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = sec => { const v=Math.max(0, Number(sec)||0); return `${String(Math.floor(v/60)).padStart(2,'0')}:${String(Math.floor(v%60)).padStart(2,'0')}`; };
+const renderRich = t => {
+  let s = esc(t);
+  s = s.replace(/\{(?!c:#)([^|{}\n]+)\|([^|{}\n]+)\}/g,'<ruby>$1<rt>$2</rt></ruby>');
+  s = s.replace(/\{c:(#[0-9a-fA-F]{3,8})\|([^{}\n]+)\}/g,'<span style="color:$1">$2</span>');
+  return s;
+};
+const effStatus = sub => {
+  const vs = sub.verification_status || 'not_verified';
+  if(vs !== 'verified') return vs;
+  const prov = sub.provenance || {};
+  if(prov.reviewed_by === 'auto') return 'verified_auto';
+  if(prov.reviewed_by === 'human' || prov.source === 'manual') return 'verified_human';
+  const aj = (sub.correction_evidence && sub.correction_evidence.ai_judgment_ids) || [];
+  if(aj.some(x => ['human_edit','human_add','human_verified'].includes(x))) return 'verified_human';
+  return 'verified_auto';
+};
+const getText = sub => (sub.corrected_text || sub.original_text || (sub.provenance && sub.provenance.ocr_text) || '').trim();
+const getSubs = () => (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles : [];
+const getChoicesFor = sub => {
+  const list = (S.ds && Array.isArray(S.ds.choice_sets)) ? S.ds.choice_sets : [];
+  return list.filter(c => c.anchor_subtitle_id === sub.subtitle_id);
+};
+let toastTimer=null;
+function toast(msg){
+  let el=document.querySelector('.toast');
+  if(!el){ el=document.createElement('div'); el.className='toast'; document.body.appendChild(el); }
+  el.textContent=msg; el.style.display='block';
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>el.style.display='none', 2100);
+}
+function updateHeader(){
+  const subs = getSubs();
+  const done = subs.filter(x => effStatus(x)==='verified_human').length;
+  const pct = subs.length ? Math.round(done/subs.length*100) : 0;
+  document.getElementById('progFill').style.width = pct+'%';
+  document.getElementById('progTxt').textContent = `수동 완료 ${done}/${subs.length}`;
+  const sb = document.getElementById('syncBtn');
+  if(!S.cfg.owner || !S.cfg.repo || !S.cfg.token){
+    sb.textContent = '동기화 설정'; sb.className = 'sync-pill';
+  } else if(S.dirty > 0){
+    sb.textContent = `미동기화 ${S.dirty}건`; sb.className = 'sync-pill';
+  } else {
+    sb.textContent = '동기화됨'; sb.className = 'sync-pill ok';
+  }
+  document.getElementById('tabCard').classList.toggle('on', S.view==='card');
+  document.getElementById('tabList').classList.toggle('on', S.view==='list');
+}
+
+function render(){
+  updateHeader();
+  const app = document.getElementById('app');
+  const dock = document.getElementById('dock');
+  const subs = getSubs();
+  if(!subs.length){
+    dock.style.display='none';
+    app.innerHTML = `<div class="card" style="text-align:center;padding:28px 16px">
+      <b style="font-size:16px">불러온 DB가 없습니다</b>
+      <div style="color:var(--mute);font-size:13px;margin-top:8px">오른쪽 위 <b>[동기화 설정]</b>에서 비공개 GitHub 저장소와 토큰을 입력한 뒤 <b>[받아오기 · 병합]</b>을 누르세요.</div>
+      <button class="btn pri" id="openSyncEmpty" style="margin-top:16px">GitHub 연결하기</button>
+    </div>`;
+    document.getElementById('openSyncEmpty').onclick = openSyncSheet;
+    return;
+  }
+  S.idx = Math.max(0, Math.min(S.idx, subs.length-1));
+  if(S.view==='list'){
+    dock.style.display='none';
+    app.innerHTML = subs.map((it,i) => `<div class="list-item ${i===S.idx?'cur':''}" data-i="${i}">
+      <div class="meta"><span class="st-dot st-${effStatus(it)}"></span><b>#${(it.order??i)+1}</b><span>${fmt(it.start_time)}</span><b style="color:#fff;margin-left:auto">${esc(it.speaker_name||'-')}</b></div>
+      <div style="margin-top:5px;font-size:14px">${renderRich(getText(it))}</div>
+    </div>`).join('');
+    app.querySelectorAll('.list-item').forEach(el => el.onclick = () => { S.idx=Number(el.dataset.i); S.view='card'; S.editing=false; render(); });
+    return;
+  }
+  dock.style.display='flex';
+  const it = subs[S.idx];
+  const st = effStatus(it);
+  const prov = it.provenance || {};
+  const yt = `https://youtu.be/${encodeURIComponent(it.video_id||'')}?t=${Math.floor(Number(it.start_time)||0)}`;
+  const speakers = Array.from(new Set((S.ds.speakers||[]).map(x=>x.name).filter(Boolean)));
+  const spkDl = `<datalist id="mSpkDl">${speakers.map(x=>`<option value="${esc(x)}">`).join('')}</datalist>`;
+  const choices = getChoicesFor(it);
+  const choiceOpts = choices[0] ? (choices[0].options||[]) : [];
+  const choicesHtml = choiceOpts.length ? `<div class="choice-box">
+    <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer" id="chToggle">
+      <b style="font-size:13px">선택지 (${choiceOpts.length}개)</b><span style="color:var(--mute);font-size:12px">${S.showChoices?'▴ 접기':'▾ 펼치기'}</span>
+    </div>
+    ${S.showChoices ? choiceOpts.map((o,oi) => `<div class="c-opt"><b>${oi+1}. ${renderRich(o.text||'')}</b>
+      ${((o.branch && o.branch.lines)||[]).map(l=>`<div class="c-br"><b>${esc(l.speaker_name||'')}</b>${l.speaker_name?': ':''}${renderRich(l.text||'')}</div>`).join('')}
+    </div>`).join('') : ''}
+  </div>` : '';
+
+  const bodyHtml = S.editing ? `${spkDl}<div class="edit-box">
+    <label style="font-size:12px;color:var(--mute)">화자 (???를 실명으로 바꾸면 원본 유지)</label>
+    <input id="eSpk" list="mSpkDl" value="${esc(it.speaker_name||'')}" placeholder="화자명 입력">
+    <label style="font-size:12px;color:var(--mute)">대사 (글자 선택 후 아래 버튼으로 루비·색상 적용)</label>
+    <textarea id="eTxt" rows="4">${esc(getText(it))}</textarea>
+    <div class="tool-bar">
+      <button class="btn sm" id="bRuby">루비 추가</button>
+      <button class="sw" style="background:#d9b38c" data-c="#d9b38c" title="커피색"></button>
+      <button class="sw" style="background:#ff5c5c" data-c="#ff5c5c" title="빨간색"></button>
+      <button class="sw" style="background:#f5c542" data-c="#f5c542" title="황금색"></button>
+      <input type="color" id="cPick" value="#f5c542" style="width:30px;height:26px;padding:0;border:0;background:none">
+    </div>
+    <div style="display:flex;gap:8px;margin-top:4px">
+      <button class="btn" id="eCancel" style="flex:1">취소</button>
+      <button class="btn pri" id="eSave" style="flex:1">저장</button>
+    </div>
+  </div>` : `
+    <div class="spk-row">
+      <span class="spk-name">${esc(it.speaker_name||'(화자 없음)')}</span>
+      ${prov.original_speaker?`<span class="b-orig">원본: ${esc(prov.original_speaker)}</span>`:''}
+      <button class="btn sm" id="goEdit" style="margin-left:auto">수정</button>
+    </div>
+    <div class="dialogue">${renderRich(getText(it))}</div>
+    ${choicesHtml}
+  `;
+
+  app.innerHTML = `<div class="card">
+    <div class="meta">
+      <span class="st-dot st-${st}"></span>
+      <span>${ST_LABEL[st]||st}</span>
+      <span>·</span><b>#${(it.order??S.idx)+1}</b>
+      <span>·</span><span>${fmt(it.start_time)}</span>
+      <a class="yt-btn" href="${yt}" target="_blank" rel="noopener">유튜브 ↗</a>
+    </div>
+    <div class="meta" style="margin-top:6px"><span>${esc(it.video_id)}</span>${prov.chunk_id?`<span class="b-chk">${esc(prov.chunk_id)}</span>`:''}</div>
+    ${bodyHtml}
+  </div>`;
+
+  dock.innerHTML = `
+    <button class="btn" id="dPrev" ${S.idx<=0?'disabled':''}>이전</button>
+    <button class="btn warn" id="dHold">보류</button>
+    <button class="btn ok" id="dDone">수동 완료</button>
+    <button class="btn" id="dNext" ${S.idx>=subs.length-1?'disabled':''}>다음</button>
+  `;
+
+  if(document.getElementById('chToggle')) document.getElementById('chToggle').onclick = () => { S.showChoices=!S.showChoices; render(); };
+  if(document.getElementById('goEdit')) document.getElementById('goEdit').onclick = () => { S.editing=true; render(); };
+  if(document.getElementById('eCancel')) document.getElementById('eCancel').onclick = () => { S.editing=false; render(); };
+  if(document.getElementById('bRuby')){
+    const ta = document.getElementById('eTxt');
+    document.getElementById('bRuby').onclick = () => {
+      const a=ta.selectionStart, b=ta.selectionEnd;
+      if(a===b){ toast('루비를 달 글자를 먼저 선택하세요'); return; }
+      const base=ta.value.slice(a,b);
+      const r=prompt(`"${base}" 위 루비 문자:`);
+      if(r!==null && r.trim()){ ta.setRangeText(`{${base}|${r.trim()}}`, a, b, 'end'); ta.focus(); }
+    };
+    const applyCol = hex => {
+      const a=ta.selectionStart, b=ta.selectionEnd;
+      if(a===b){ toast('색을 넣을 글자를 먼저 선택하세요'); return; }
+      ta.setRangeText(`{c:${hex}|${ta.value.slice(a,b)}}`, a, b, 'end');
+      ta.focus();
+    };
+    app.querySelectorAll('.sw').forEach(sw => sw.onclick = () => applyCol(sw.dataset.c));
+    document.getElementById('cPick').onchange = e => applyCol(e.target.value);
+  }
+  if(document.getElementById('eSave')) document.getElementById('eSave').onclick = () => {
+    const oldSpk = (it.speaker_name||'').trim();
+    const newSpk = document.getElementById('eSpk').value.trim();
+    it.provenance = Object.assign({}, it.provenance||{});
+    if(oldSpk && /^[?？]+$/.test(oldSpk) && newSpk && !/^[?？]+$/.test(newSpk)){
+      it.provenance.original_speaker = it.provenance.original_speaker || oldSpk;
+    }
+    it.speaker_name = newSpk || null;
+    const newTxt = document.getElementById('eTxt').value.trim();
+    if(newTxt){
+      it.corrected_text = newTxt;
+      it.correction_status = 'auto_applied';
+      it.correction_evidence = it.correction_evidence || {ocr_segment_ids:[], frames_agreeing:0, char_diff:[], cross_video_matches:[], ai_judgment_ids:[]};
+      if(!it.correction_evidence.ai_judgment_ids.includes('human_edit')) it.correction_evidence.ai_judgment_ids.push('human_edit');
+    }
+    it.verification_status = 'verified';
+    it.provenance.reviewed_by = 'human';
+    it.provenance.updated_at = new Date().toISOString();
+    it.provenance.updated_by = 'mobile';
+    S.dirty++; S.editing=false; saveState(); toast('로컬에 저장됨'); render();
+  };
+  document.getElementById('dPrev').onclick = () => { if(S.idx>0){ S.idx--; S.editing=false; render(); } };
+  document.getElementById('dNext').onclick = () => { if(S.idx<subs.length-1){ S.idx++; S.editing=false; render(); } };
+  document.getElementById('dHold').onclick = () => {
+    it.verification_status = 'pending_review';
+    it.provenance = Object.assign({}, it.provenance||{}, {reviewed_by:'human', updated_at:new Date().toISOString(), updated_by:'mobile'});
+    S.dirty++; saveState(); toast('검토 보류로 변경'); render();
+  };
+  document.getElementById('dDone').onclick = () => {
+    it.verification_status = 'verified';
+    if(it.correction_status === 'pending_review'){ it.correction_status='none'; it.corrected_text=null; }
+    it.provenance = Object.assign({}, it.provenance||{}, {reviewed_by:'human', updated_at:new Date().toISOString(), updated_by:'mobile'});
+    S.dirty++; saveState(); toast('수동 완료 ✓');
+    if(S.idx < subs.length-1) S.idx++;
+    render();
+  };
+}
+
+// GitHub Contents API helpers
+function ghUrl(includeRef){
+  const owner = encodeURIComponent((S.cfg.owner||'').trim());
+  const repo = encodeURIComponent((S.cfg.repo||'').trim());
+  const p = (S.cfg.path||'profiles/default/final.json').replace(/^\/+/, '').split('/').filter(Boolean).map(encodeURIComponent).join('/');
+  return `https://api.github.com/repos/${owner}/${repo}/contents/${p}` + (includeRef && S.cfg.branch ? `?ref=${encodeURIComponent(S.cfg.branch.trim())}` : '');
+}
+function ghHeaders(){
+  return {'Accept':'application/vnd.github+json','Authorization':`Bearer ${S.cfg.token}`,'X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json'};
+}
+async function ghPullRaw(){
+  const r = await fetch(ghUrl(true), {headers:ghHeaders()});
+  if(r.status === 404) return {ds:null, sha:null};
+  if(!r.ok) throw new Error(`GitHub 조회 실패 (${r.status})`);
+  const body = await r.json();
+  let text = '';
+  if(body.encoding === 'base64' && body.content){
+    const bin = atob(body.content.replace(/\n/g,''));
+    const bytes = new Uint8Array(bin.length);
+    for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+    text = new TextDecoder('utf-8').decode(bytes);
+  } else if(body.download_url){
+    const r2 = await fetch(body.download_url, {headers:{'Authorization':`Bearer ${S.cfg.token}`}});
+    text = await r2.text();
+  } else {
+    throw new Error('파일 내용을 읽을 수 없습니다.');
+  }
+  return {ds: JSON.parse(text), sha: body.sha};
+}
+async function ghPushRaw(ds, sha){
+  const jsonStr = JSON.stringify(ds, null, 2);
+  const bytes = new TextEncoder().encode(jsonStr);
+  let bin = '';
+  for(let i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+  const payload = {message:`mobile sync (${new Date().toISOString()})`, content:btoa(bin), branch:S.cfg.branch||'main'};
+  if(sha) payload.sha = sha;
+  const r = await fetch(ghUrl(false), {method:'PUT', headers:ghHeaders(), body:JSON.stringify(payload)});
+  if(r.status===409 || r.status===422) return {conflict:true};
+  if(!r.ok) throw new Error(`GitHub 업로드 실패 (${r.status})`);
+  const b = await r.json();
+  return {conflict:false, sha: b.content && b.content.sha};
+}
+function subSig(sub){
+  if(!sub) return '__NONE__';
+  const p = Object.assign({}, sub.provenance||{});
+  delete p.updated_at; delete p.updated_by;
+  return JSON.stringify({o:sub.order, st:sub.start_time, ot:sub.original_text, ct:sub.corrected_text, sp:sub.speaker_name, vs:sub.verification_status, p});
+}
+function merge3(local, remote, base){
+  if(!local) return {merged:remote, conflicts:[]};
+  const lMap = new Map((local.subtitles||[]).map(x=>[x.subtitle_id,x]));
+  const rMap = new Map((remote.subtitles||[]).map(x=>[x.subtitle_id,x]));
+  const bMap = new Map(((base&&base.subtitles)||[]).map(x=>[x.subtitle_id,x]));
+  const allIds = Array.from(new Set([...lMap.keys(), ...rMap.keys()]));
+  const out = [], conflicts = [];
+  for(const id of allIds){
+    const l=lMap.get(id), r=rMap.get(id), b=bMap.get(id);
+    if(l && !r){ out.push(l); continue; }
+    if(!l && r){ out.push(r); continue; }
+    const ls=subSig(l), rs=subSig(r);
+    if(ls===rs){ out.push(l); continue; }
+    if(b){
+      const bs=subSig(b);
+      if(ls!==bs && rs===bs){ out.push(l); continue; }
+      if(rs!==bs && ls===bs){ out.push(r); continue; }
+    }
+    conflicts.push({id, local:l, remote:r});
+    out.push(l);
+  }
+  const merged = Object.assign({}, local, {subtitles:out, videos:remote.videos||local.videos, speakers:remote.speakers||local.speakers, battle_scenes:remote.battle_scenes||local.battle_scenes, choice_sets:remote.choice_sets||local.choice_sets});
+  return {merged, conflicts};
+}
+
+function openSyncSheet(){
+  const bg = document.createElement('div'); bg.className='modal-bg';
+  bg.innerHTML = `<div class="sheet">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>GitHub 동기화</b><button class="btn sm" id="mClose">닫기</button></div>
+    <input id="cOwner" placeholder="GitHub 소유자(ID)" value="${esc(S.cfg.owner)}">
+    <input id="cRepo" placeholder="비공개 저장소 이름" value="${esc(S.cfg.repo)}">
+    <input id="cBranch" placeholder="브랜치 (기본: main)" value="${esc(S.cfg.branch||'main')}">
+    <input id="cPath" placeholder="파일 경로 (예: profiles/default/final.json)" value="${esc(S.cfg.path||'profiles/default/final.json')}">
+    <input id="cToken" type="password" placeholder="Fine-grained PAT 토큰" value="${esc(S.cfg.token)}">
+    <div style="font-size:11.5px;color:var(--mute);margin-top:6px">토큰은 이 기기 브라우저에만 저장됩니다. 미동기화: <b>${S.dirty}건</b></div>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn" id="mPull" style="flex:1">받아오기 · 병합</button>
+      <button class="btn pri" id="mPush" style="flex:1">GitHub에 올리기</button>
+    </div>
+    <div id="mMsg" style="margin-top:10px;font-size:12.5px"></div>
+  </div>`;
+  document.body.appendChild(bg);
+  const saveCfg = () => {
+    S.cfg.owner = bg.querySelector('#cOwner').value.trim();
+    S.cfg.repo = bg.querySelector('#cRepo').value.trim();
+    S.cfg.branch = bg.querySelector('#cBranch').value.trim() || 'main';
+    S.cfg.path = bg.querySelector('#cPath').value.trim() || 'profiles/default/final.json';
+    S.cfg.token = bg.querySelector('#cToken').value.trim();
+    saveState();
+  };
+  const msg = bg.querySelector('#mMsg');
+  bg.onclick = e => { if(e.target===bg) bg.remove(); };
+  bg.querySelector('#mClose').onclick = () => bg.remove();
+
+  bg.querySelector('#mPull').onclick = async () => {
+    try{
+      saveCfg();
+      msg.textContent = '원격 파일 불러오는 중...';
+      const {ds:remote, sha} = await ghPullRaw();
+      if(!remote){ msg.innerHTML = '<span style="color:#ff7b72">원격 파일이 없습니다. 먼저 PC에서 올리기 하세요.</span>'; return; }
+      const {merged, conflicts} = merge3(S.ds, remote, S.base);
+      S.ds = merged; S.cfg.base_sha = sha || '';
+      if(!conflicts.length){
+        S.base = JSON.parse(JSON.stringify(merged));
+        S.dirty = 0; S.cfg.last_synced_at = new Date().toISOString();
+        saveState(); render(); toast('동기화·병합 완료!'); bg.remove();
+        return;
+      }
+      saveState(); render();
+      const picks = {};
+      conflicts.forEach(c => picks[c.id]='local');
+      msg.innerHTML = `<div style="color:#e3b341;font-weight:700">충돌 ${conflicts.length}건 — 사용할 쪽을 고르세요</div>` +
+        conflicts.map(c => `<div class="conflict-card" data-cid="${esc(c.id)}">
+          <div><b>폰:</b> ${esc(getText(c.local))}</div>
+          <div><b>PC:</b> ${esc(getText(c.remote))}</div>
+          <div style="display:flex;gap:6px;margin-top:6px">
+            <button class="btn sm pri pk" data-s="local" style="flex:1">폰 유지</button>
+            <button class="btn sm pk" data-s="remote" style="flex:1">PC 반영</button>
+          </div>
+        </div>`).join('') +
+        `<button class="btn pri" id="mRes" style="width:100%;margin-top:8px">선택 적용</button>`;
+      msg.querySelectorAll('[data-cid]').forEach(card => {
+        const cid=card.dataset.cid;
+        card.querySelectorAll('.pk').forEach(b => b.onclick = () => {
+          picks[cid]=b.dataset.s;
+          card.querySelectorAll('.pk').forEach(x => x.classList.toggle('pri', x===b));
+        });
+      });
+      msg.querySelector('#mRes').onclick = () => {
+        const subs = S.ds.subtitles;
+        conflicts.forEach(c => {
+          if(picks[c.id]==='remote'){
+            const i = subs.findIndex(x=>x.subtitle_id===c.id);
+            if(i>=0) subs[i] = c.remote;
+          }
+        });
+        S.base = JSON.parse(JSON.stringify(S.ds));
+        S.cfg.last_synced_at = new Date().toISOString();
+        saveState(); render(); toast('충돌 해결 완료'); bg.remove();
+      };
+    }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(err.message)}</span>`; }
+  };
+
+  bg.querySelector('#mPush').onclick = async () => {
+    try{
+      saveCfg();
+      if(!S.ds){ msg.textContent = '올릴 DB가 없습니다. 먼저 받아오기 하세요.'; return; }
+      msg.textContent = 'GitHub에 올리는 중...';
+      const r = await ghPushRaw(S.ds, S.cfg.base_sha || null);
+      if(r.conflict){ msg.innerHTML = '<span style="color:#e3b341">원격이 더 최신입니다. 먼저 [받아오기·병합]을 누르세요.</span>'; return; }
+      S.cfg.base_sha = r.sha || ''; S.cfg.last_synced_at = new Date().toISOString();
+      S.base = JSON.parse(JSON.stringify(S.ds));
+      S.dirty = 0; saveState(); updateHeader(); toast('GitHub 업로드 완료!'); bg.remove();
+    }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(err.message)}</span>`; }
+  };
+}
+
+document.getElementById('tabCard').onclick = () => { S.view='card'; render(); };
+document.getElementById('tabList').onclick = () => { S.view='list'; render(); };
+document.getElementById('jumpBtn').onclick = () => {
+  const subs = getSubs();
+  const i = subs.findIndex(x => effStatus(x) !== 'verified_human');
+  if(i < 0){ toast('모든 대사 검토 완료!'); return; }
+  S.idx=i; S.view='card'; S.editing=false; toast(`#${i+1} 미검토 대사로 이동`); render();
+};
+document.getElementById('syncBtn').onclick = openSyncSheet;
+render();
+
+if('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(()=>{});
+  });
+}
+</script>
+</body>
+</html>
