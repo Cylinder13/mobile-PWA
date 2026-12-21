@@ -32,6 +32,9 @@
   .btn.warn{background:rgba(210,153,34,.2);color:#e3b341;border-color:rgba(210,153,34,.45)}
   .btn.on{border-color:var(--pri);color:#79c0ff;background:rgba(88,166,255,.15)}
   .btn.bad{background:rgba(248,81,73,.16);color:#ff7b72;border-color:rgba(248,81,73,.4)}
+  .ws-dot{color:rgba(139,148,158,.55);font-weight:700;user-select:none}
+  .ws-nl{color:rgba(88,166,255,.55);font-size:11px;user-select:none}
+  .b-bat{font-size:11px;padding:2px 6px;border-radius:6px;background:rgba(248,81,73,.18);color:#ff9492;border:1px solid rgba(248,81,73,.4);font-weight:600}
   .ver-badge{font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:999px;background:var(--card2);color:var(--mute);border:1px solid var(--line);margin-left:auto}
   main{flex:1;padding:12px 12px 88px;overflow-y:auto}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -73,7 +76,7 @@
   <header>
     <div class="top-row">
       <div class="title">스타레일 DB 모바일</div>
-      <span class="ver-badge" title="모바일 PWA 버전">v4</span>
+      <span class="ver-badge" title="모바일 PWA 버전">v5</span>
       <button class="sync-pill" id="syncBtn">동기화 설정</button>
     </div>
     <div class="prog-wrap">
@@ -83,7 +86,8 @@
     <div class="nav-pills">
       <button class="btn sm on" id="tabCard">카드 검토</button>
       <button class="btn sm" id="tabList">목록</button>
-      <button class="btn sm" id="jumpBtn" style="margin-left:auto">첫 미검토</button>
+      <button class="btn sm on" id="wsBtn" style="margin-left:auto" title="줄바꿈 시 띄어쓰기 표시">공백</button>
+      <button class="btn sm" id="jumpBtn">첫 미검토</button>
     </div>
   </header>
   <main id="app"></main>
@@ -175,7 +179,10 @@ const S = {
   ds: loadJSON(dbKey('ds', _initCfg.path), null),
   base: loadJSON(dbKey('base', _initCfg.path), null),
   dirty: Number(_initMeta.dirty || 0),
-  idx: 0, view: 'card', editing: false, showChoices: true,
+  idx: Number(_initMeta.idx || 0),
+  curId: _initMeta.cur_id || '',
+  view: 'card', editing: false, showChoices: true,
+  showSpaces: loadJSON('hsr_show_spaces_v1', true) !== false,
 };
 S.cfg.base_sha = _initMeta.base_sha || '';
 S.cfg.last_synced_at = _initMeta.last_synced_at || '';
@@ -187,11 +194,15 @@ function saveState(){
   try{
     localStorage.setItem(LS_CFG, JSON.stringify(S.cfg));
     localStorage.setItem(LS_PATHS, JSON.stringify(S.paths));
+    const _curSub = (S.ds && Array.isArray(S.ds.subtitles) && S.ds.subtitles[S.idx]) ? S.ds.subtitles[S.idx] : null;
+    if(_curSub && _curSub.subtitle_id) S.curId = _curSub.subtitle_id;
     localStorage.setItem(dbKey('meta', p), JSON.stringify({
       base_sha: S.cfg.base_sha || '',
       dirty: Number(S.dirty || 0),
       last_synced_at: S.cfg.last_synced_at || '',
-      count: (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles.length : 0
+      count: (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles.length : 0,
+      idx: Number(S.idx || 0),
+      cur_id: S.curId || ''
     }));
   }catch(_){}
   // 대용량 DB 본문은 IndexedDB에 저장 (localStorage 5MB 한도 초과 방지)
@@ -205,6 +216,15 @@ async function hydrateDb(path){
   if(normPath(S.cfg.path) === p){
     S.ds = ds;
     S.base = base;
+    const meta = loadDbMeta(p);
+    const subs = (ds && Array.isArray(ds.subtitles)) ? ds.subtitles : [];
+    if(meta.cur_id){
+      const foundIdx = subs.findIndex(x => x.subtitle_id === meta.cur_id);
+      S.idx = foundIdx >= 0 ? foundIdx : Math.max(0, Math.min(Number(meta.idx||0), Math.max(0, subs.length-1)));
+      S.curId = meta.cur_id;
+    } else if(subs.length){
+      S.idx = Math.max(0, Math.min(Number(meta.idx||0), subs.length-1));
+    }
     render();
   }
 }
@@ -219,7 +239,7 @@ function switchDbPath(newPath){
   S.dirty = Number(meta.dirty || 0);
   S.cfg.base_sha = meta.base_sha || '';
   S.cfg.last_synced_at = meta.last_synced_at || '';
-  S.idx = 0; S.editing = false;
+  S.idx = Number(meta.idx || 0); S.curId = meta.cur_id || ''; S.editing = false;
   saveState();
   render();
   hydrateDb(p);
@@ -230,7 +250,31 @@ const renderRich = t => {
   let s = esc(t);
   s = s.replace(/\{(?!c:#)([^|{}\n]+)\|([^|{}\n]+)\}/g,'<ruby>$1<rt>$2</rt></ruby>');
   s = s.replace(/\{c:(#[0-9a-fA-F]{3,8})\|([^{}\n]+)\}/g,'<span style="color:$1">$2</span>');
+  if(S.showSpaces){
+    s = s.replace(/(<[^>]+>)|([ ]|\n)/g,(m,tag,ws)=>{
+      if(tag) return tag;
+      if(ws==='\n') return '<span class="ws-nl">↵</span><br>';
+      return '<span class="ws-dot">·</span>';
+    });
+  }
   return s;
+};
+const isHumanVerified = sub => effStatus(sub) === 'verified_human';
+const getBattleFor = sub => {
+  const list = (S.ds && Array.isArray(S.ds.battle_scenes)) ? S.ds.battle_scenes : [];
+  if(!list.length) return null;
+  const subs = getSubs();
+  const idxMap = new Map(subs.map((x,i)=>[x.subtitle_id, i]));
+  const curIdx = idxMap.get(sub.subtitle_id);
+  for(const b of list){
+    if(b.start_subtitle_id === sub.subtitle_id || b.end_subtitle_id === sub.subtitle_id) return b;
+    const si = idxMap.get(b.start_subtitle_id);
+    const ei = idxMap.get(b.end_subtitle_id);
+    if(si !== undefined && ei !== undefined && curIdx !== undefined){
+      if(curIdx >= Math.min(si,ei) && curIdx <= Math.max(si,ei)) return b;
+    }
+  }
+  return null;
 };
 const effStatus = sub => {
   const vs = sub.verification_status || 'not_verified';
@@ -271,6 +315,8 @@ function updateHeader(){
   }
   document.getElementById('tabCard').classList.toggle('on', S.view==='card');
   document.getElementById('tabList').classList.toggle('on', S.view==='list');
+  const wb = document.getElementById('wsBtn');
+  if(wb) wb.classList.toggle('on', !!S.showSpaces);
 }
 
 function render(){
@@ -292,10 +338,10 @@ function render(){
   if(S.view==='list'){
     dock.style.display='none';
     app.innerHTML = subs.map((it,i) => `<div class="list-item ${i===S.idx?'cur':''}" data-i="${i}">
-      <div class="meta"><span class="st-dot st-${effStatus(it)}"></span><b>#${(it.order??i)+1}</b><span>${fmt(it.start_time)}</span><b style="color:#fff;margin-left:auto">${esc(it.speaker_name||'-')}</b></div>
+      <div class="meta"><span class="st-dot st-${effStatus(it)}"></span><b>#${(it.order??i)+1}</b><span>${fmt(it.start_time)}</span>${getBattleFor(it)?'<span class="b-bat">전투</span>':''}${getChoicesFor(it).length?'<span class="b-chk">선택지</span>':''}<b style="color:#fff;margin-left:auto">${esc(it.speaker_name||'-')}</b></div>
       <div style="margin-top:5px;font-size:14px">${renderRich(getText(it))}</div>
     </div>`).join('');
-    app.querySelectorAll('.list-item').forEach(el => el.onclick = () => { S.idx=Number(el.dataset.i); S.view='card'; S.editing=false; render(); });
+    app.querySelectorAll('.list-item').forEach(el => el.onclick = () => { S.idx=Number(el.dataset.i); S.view='card'; S.editing=false; saveState(); render(); });
     requestAnimationFrame(() => {
       const cur = app.querySelector('.list-item.cur');
       if(cur) cur.scrollIntoView({block:'center'});
@@ -340,7 +386,9 @@ function render(){
     <div class="spk-row">
       <span class="spk-name">${esc(it.speaker_name||'(화자 없음)')}</span>
       ${prov.original_speaker?`<span class="b-orig">원본: ${esc(prov.original_speaker)}</span>`:''}
-      <div style="margin-left:auto;display:flex;gap:6px">
+      <div style="margin-left:auto;display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+        <button class="btn sm" id="goChoice">${choiceOpts.length?'선택지 ▾':'선택지'}</button>
+        <button class="btn sm ${getBattleFor(it)?'bad':''}" id="goBattle">${getBattleFor(it)?'전투 해제':'전투'}</button>
         <button class="btn sm" id="goEdit">수정</button>
         <button class="btn sm bad" id="goDel">삭제</button>
       </div>
@@ -357,7 +405,7 @@ function render(){
       <span>·</span><span>${fmt(it.start_time)}</span>
       <a class="yt-btn" href="${yt}" target="_blank" rel="noopener">유튜브 ↗</a>
     </div>
-    <div class="meta" style="margin-top:6px"><span>${esc(it.video_id)}</span>${prov.chunk_id?`<span class="b-chk">${esc(prov.chunk_id)}</span>`:''}</div>
+    <div class="meta" style="margin-top:6px"><span>${esc(it.video_id)}</span>${prov.chunk_id?`<span class="b-chk">${esc(prov.chunk_id)}</span>`:''}${getBattleFor(it)?`<span class="b-bat">전투${getBattleFor(it).label?': '+esc(getBattleFor(it).label):''}</span>`:''}</div>
     ${bodyHtml}
   </div>`;
 
@@ -385,6 +433,8 @@ function render(){
     toast('대사 삭제됨');
     render();
   };
+  if(document.getElementById('goBattle')) document.getElementById('goBattle').onclick = () => openBattleSheet(it);
+  if(document.getElementById('goChoice')) document.getElementById('goChoice').onclick = () => openChoiceSheet(it);
   if(document.getElementById('eCancel')) document.getElementById('eCancel').onclick = () => { S.editing=false; render(); };
   if(document.getElementById('bRuby')){
     const ta = document.getElementById('eTxt');
@@ -440,6 +490,141 @@ function render(){
     if(S.idx < subs.length-1) S.idx++;
     render();
   };
+}
+
+function openBattleSheet(it){
+  if(!S.ds) return;
+  if(!Array.isArray(S.ds.battle_scenes)) S.ds.battle_scenes = [];
+  const existing = getBattleFor(it);
+  const subs = getSubs();
+  const bg = document.createElement('div'); bg.className='modal-bg';
+  if(existing){
+    bg.innerHTML = `<div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b>전투 장면 관리</b><button class="btn sm" id="bClose">닫기</button></div>
+      <div style="font-size:13px;color:var(--mute);margin-top:8px">현재 대사는 전투 장면에 포함되어 있습니다.${existing.label?` (${esc(existing.label)})`:''}</div>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        <button class="btn bad" id="bRemove" style="flex:1">전투 지정 해제</button>
+      </div>
+    </div>`;
+    document.body.appendChild(bg);
+    bg.onclick = e => { if(e.target===bg) bg.remove(); };
+    bg.querySelector('#bClose').onclick = () => bg.remove();
+    bg.querySelector('#bRemove').onclick = () => {
+      S.ds.battle_scenes = S.ds.battle_scenes.filter(b => b.scene_id !== existing.scene_id);
+      S.dirty++; saveState(); toast('전투 지정 해제됨'); bg.remove(); render();
+    };
+    return;
+  }
+  const endOpts = subs.slice(S.idx, Math.min(subs.length, S.idx + 15)).map((x,k) =>
+    `<option value="${esc(x.subtitle_id)}">#${(x.order??(S.idx+k))+1} ${esc((getText(x)||'').slice(0,22))}</option>`
+  ).join('');
+  bg.innerHTML = `<div class="sheet">
+    <div style="display:flex;justify-content:space-between;align-items:center"><b>전투 지정</b><button class="btn sm" id="bClose">닫기</button></div>
+    <div style="font-size:12px;color:var(--mute);margin-top:8px">시작: #${(it.order??S.idx)+1} ${esc((getText(it)||'').slice(0,28))}</div>
+    <label style="font-size:12px;color:var(--mute);display:block;margin-top:10px">끝 대사 선택</label>
+    <select id="bEnd" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px;margin-top:4px">${endOpts}</select>
+    <input id="bLabel" placeholder="전투 메모/이름 (선택)">
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn pri" id="bSave" style="flex:1">전투 지정 저장</button>
+    </div>
+  </div>`;
+  document.body.appendChild(bg);
+  bg.onclick = e => { if(e.target===bg) bg.remove(); };
+  bg.querySelector('#bClose').onclick = () => bg.remove();
+  bg.querySelector('#bSave').onclick = () => {
+    const endId = bg.querySelector('#bEnd').value;
+    const endSub = subs.find(x => x.subtitle_id === endId) || it;
+    S.ds.battle_scenes.push({
+      scene_id: 'bat_m_' + Date.now(),
+      video_id: it.video_id || '',
+      start_subtitle_id: it.subtitle_id,
+      end_subtitle_id: endId,
+      start_time: Number(it.start_time)||0,
+      end_time: Number(endSub.end_time||endSub.start_time)||0,
+      label: bg.querySelector('#bLabel').value.trim(),
+      provenance: {updated_by:'mobile', updated_at:new Date().toISOString()}
+    });
+    S.dirty++; saveState(); toast('전투 지정 완료'); bg.remove(); render();
+  };
+}
+
+function openChoiceSheet(it){
+  if(!S.ds) return;
+  if(!Array.isArray(S.ds.choice_sets)) S.ds.choice_sets = [];
+  const existing = S.ds.choice_sets.find(c => c.anchor_subtitle_id === it.subtitle_id);
+  const draft = existing ? JSON.parse(JSON.stringify(existing.options||[])) : [{text:'', branch:{lines:[]}}, {text:'', branch:{lines:[]}}];
+  const bg = document.createElement('div'); bg.className='modal-bg';
+  const renderSheet = () => {
+    bg.innerHTML = `<div class="sheet">
+      <div style="display:flex;justify-content:space-between;align-items:center"><b>선택지 지정 (#${(it.order??S.idx)+1})</b><button class="btn sm" id="cClose">닫기</button></div>
+      <div id="cList" style="margin-top:8px">
+        ${draft.map((o,i) => `<div style="border:1px solid var(--line);border-radius:10px;padding:8px;margin-top:8px;background:var(--bg)">
+          <div style="display:flex;gap:6px;align-items:center">
+            <b style="font-size:12px">${i+1}.</b>
+            <input class="cOptTxt" data-i="${i}" placeholder="선택지 문구" value="${esc(o.text||'')}" style="margin-top:0;flex:1">
+            <button class="btn sm bad cDelOpt" data-i="${i}">×</button>
+          </div>
+          ${((o.branch&&o.branch.lines)||[]).map((l,li) => `<div style="display:flex;gap:4px;margin-top:6px">
+            <input class="cBrSpk" data-i="${i}" data-li="${li}" placeholder="화자" value="${esc(l.speaker_name||'')}" style="width:82px;margin-top:0;font-size:12px">
+            <input class="cBrTxt" data-i="${i}" data-li="${li}" placeholder="분기 대사" value="${esc(l.text||'')}" style="flex:1;margin-top:0;font-size:12px">
+            <button class="btn sm bad cDelBr" data-i="${i}" data-li="${li}">×</button>
+          </div>`).join('')}
+          <button class="btn sm cAddBr" data-i="${i}" style="margin-top:6px">+ 분기 대사</button>
+        </div>`).join('')}
+      </div>
+      <button class="btn sm" id="cAddOpt" style="margin-top:8px;width:100%">+ 선택지 추가</button>
+      <div style="display:flex;gap:8px;margin-top:12px">
+        ${existing ? '<button class="btn bad" id="cClear">선택지 지정 취소</button>' : ''}
+        <button class="btn pri" id="cSave" style="flex:1">저장</button>
+      </div>
+    </div>`;
+    const syncDraft = () => {
+      bg.querySelectorAll('.cOptTxt').forEach(el => { draft[Number(el.dataset.i)].text = el.value; });
+      bg.querySelectorAll('.cBrSpk').forEach(el => { draft[Number(el.dataset.i)].branch.lines[Number(el.dataset.li)].speaker_name = el.value; });
+      bg.querySelectorAll('.cBrTxt').forEach(el => { draft[Number(el.dataset.i)].branch.lines[Number(el.dataset.li)].text = el.value; });
+    };
+    bg.querySelector('#cClose').onclick = () => bg.remove();
+    bg.querySelector('#cAddOpt').onclick = () => { syncDraft(); draft.push({text:'', branch:{lines:[]}}); renderSheet(); };
+    bg.querySelectorAll('.cDelOpt').forEach(b => b.onclick = () => { syncDraft(); draft.splice(Number(b.dataset.i),1); renderSheet(); });
+    bg.querySelectorAll('.cAddBr').forEach(b => b.onclick = () => {
+      syncDraft();
+      const idx=Number(b.dataset.i);
+      if(!draft[idx].branch) draft[idx].branch={lines:[]};
+      draft[idx].branch.lines.push({speaker_name:'', text:''});
+      renderSheet();
+    });
+    bg.querySelectorAll('.cDelBr').forEach(b => b.onclick = () => {
+      syncDraft();
+      draft[Number(b.dataset.i)].branch.lines.splice(Number(b.dataset.li),1);
+      renderSheet();
+    });
+    if(bg.querySelector('#cClear')) bg.querySelector('#cClear').onclick = () => {
+      S.ds.choice_sets = S.ds.choice_sets.filter(c => c.anchor_subtitle_id !== it.subtitle_id);
+      S.dirty++; saveState(); toast('선택지 지정 취소됨'); bg.remove(); render();
+    };
+    bg.querySelector('#cSave').onclick = () => {
+      syncDraft();
+      const cleanOpts = draft.filter(o => (o.text||'').trim()).map(o => ({
+        text: o.text.trim(),
+        branch: {lines: ((o.branch&&o.branch.lines)||[]).filter(l => (l.text||'').trim())}
+      }));
+      if(!cleanOpts.length){ toast('선택지 문구를 1개 이상 입력하세요'); return; }
+      if(existing){
+        existing.options = cleanOpts;
+      } else {
+        S.ds.choice_sets.push({
+          choice_set_id: 'cs_m_' + Date.now(),
+          video_id: it.video_id || '',
+          anchor_subtitle_id: it.subtitle_id,
+          options: cleanOpts
+        });
+      }
+      S.dirty++; saveState(); toast('선택지 저장됨'); bg.remove(); render();
+    };
+  };
+  document.body.appendChild(bg);
+  bg.onclick = e => { if(e.target===bg) bg.remove(); };
+  renderSheet();
 }
 
 // GitHub Contents API helpers
@@ -537,8 +722,24 @@ function merge3(local, remote, base){
   const out = [], conflicts = [];
   for(const id of allIds){
     const l=lMap.get(id), r=rMap.get(id), b=bMap.get(id);
-    if(l && !r){ out.push(l); continue; }
-    if(!l && r){ out.push(r); continue; }
+    if(l && !r){
+      if(b){
+        if(isHumanVerified(l)){ conflicts.push({id, kind:'deleted_remote', local:l, remote:null}); out.push(l); }
+        // else: PC에서 삭제된 미검토 대사 → 삭제 반영
+      } else {
+        out.push(l);
+      }
+      continue;
+    }
+    if(!l && r){
+      if(b){
+        if(isHumanVerified(r)){ conflicts.push({id, kind:'deleted_local', local:null, remote:r}); }
+        // else: 폰에서 삭제된 미검토 대사 → 삭제 유지
+      } else {
+        out.push(r);
+      }
+      continue;
+    }
     const ls=subSig(l), rs=subSig(r);
     if(ls===rs){ out.push(l); continue; }
     if(b){
@@ -639,11 +840,11 @@ function openSyncSheet(){
       conflicts.forEach(c => picks[c.id]='local');
       msg.innerHTML = `<div style="color:#e3b341;font-weight:700">충돌 ${conflicts.length}건 — 사용할 쪽을 고르세요</div>` +
         conflicts.map(c => `<div class="conflict-card" data-cid="${esc(c.id)}">
-          <div><b>폰:</b> ${esc(getText(c.local))}</div>
-          <div><b>PC:</b> ${esc(getText(c.remote))}</div>
+          <div><b>폰:</b> ${c.local ? esc(getText(c.local)) : '<span style="color:#ff7b72">삭제됨</span>'}</div>
+          <div><b>PC:</b> ${c.remote ? esc(getText(c.remote)) : '<span style="color:#ff7b72">삭제됨</span>'}</div>
           <div style="display:flex;gap:6px;margin-top:6px">
-            <button class="btn sm pri pk" data-s="local" style="flex:1">폰 유지</button>
-            <button class="btn sm pk" data-s="remote" style="flex:1">PC 반영</button>
+            <button class="btn sm pri pk" data-s="local" style="flex:1">${c.local?'폰 유지':'삭제 유지'}</button>
+            <button class="btn sm pk" data-s="remote" style="flex:1">${c.remote?'PC 반영':'삭제 반영'}</button>
           </div>
         </div>`).join('') +
         `<button class="btn pri" id="mRes" style="width:100%;margin-top:8px">선택 적용</button>`;
@@ -659,7 +860,9 @@ function openSyncSheet(){
         conflicts.forEach(c => {
           if(picks[c.id]==='remote'){
             const i = subs.findIndex(x=>x.subtitle_id===c.id);
-            if(i>=0) subs[i] = c.remote;
+            if(!c.remote){ if(i>=0) subs.splice(i,1); }
+            else if(i>=0) subs[i] = c.remote;
+            else subs.push(c.remote);
           }
         });
         S.base = JSON.parse(JSON.stringify(S.ds));
@@ -691,7 +894,10 @@ document.getElementById('jumpBtn').onclick = () => {
   if(i < 0){ toast('모든 대사 검토 완료!'); return; }
   S.idx=i; S.view='card'; S.editing=false; toast(`#${i+1} 미검토 대사로 이동`); render();
 };
+document.getElementById('wsBtn').onclick = () => { S.showSpaces=!S.showSpaces; try{localStorage.setItem('hsr_show_spaces_v1', JSON.stringify(S.showSpaces));}catch(_){} render(); };
 document.getElementById('syncBtn').onclick = openSyncSheet;
+window.addEventListener('pagehide', saveState);
+document.addEventListener('visibilitychange', () => { if(document.visibilityState==='hidden') saveState(); });
 render();
 hydrateDb(S.cfg.path);
 
