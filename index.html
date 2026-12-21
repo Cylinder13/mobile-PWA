@@ -76,7 +76,7 @@
   <header>
     <div class="top-row">
       <div class="title">스타레일 DB 모바일</div>
-      <span class="ver-badge" title="모바일 PWA 버전">v6</span>
+      <span class="ver-badge" title="모바일 PWA 버전">v7</span>
       <button class="sync-pill" id="syncBtn">동기화 설정</button>
     </div>
     <div class="prog-wrap">
@@ -308,6 +308,10 @@ function updateHeader(){
   const sb = document.getElementById('syncBtn');
   if(!S.cfg.owner || !S.cfg.repo || !S.cfg.token){
     sb.textContent = '동기화 설정'; sb.className = 'sync-pill';
+  } else if(S.remoteChanged && S.dirty > 0){
+    sb.textContent = `양쪽 변경 (${S.dirty}건)`; sb.className = 'sync-pill';
+  } else if(S.remoteChanged){
+    sb.textContent = '원격 변경됨'; sb.className = 'sync-pill';
   } else if(S.dirty > 0){
     sb.textContent = `미동기화 ${S.dirty}건`; sb.className = 'sync-pill';
   } else {
@@ -788,7 +792,35 @@ function merge3(local, remote, base){
     conflicts.push({id, local:l, remote:r});
     out.push(l);
   }
-  const merged = Object.assign({}, local, {subtitles:out, videos:remote.videos||local.videos, speakers:remote.speakers||local.speakers, battle_scenes:remote.battle_scenes||local.battle_scenes, choice_sets:remote.choice_sets||local.choice_sets});
+  const mergeById = (key, idField) => {
+    const lMap2 = new Map(((local && local[key])||[]).filter(x=>x&&x[idField]).map(x=>[x[idField], x]));
+    const rMap2 = new Map(((remote && remote[key])||[]).filter(x=>x&&x[idField]).map(x=>[x[idField], x]));
+    const bMap2 = new Map(((base && base[key])||[]).filter(x=>x&&x[idField]).map(x=>[x[idField], x]));
+    const ids = Array.from(new Set([...lMap2.keys(), ...rMap2.keys()]));
+    const res = [];
+    for(const k of ids){
+      const lv=lMap2.get(k), rv=rMap2.get(k), bv=bMap2.get(k);
+      if(lv && !rv){ if(!bv) res.push(lv); continue; }
+      if(!lv && rv){ if(!bv) res.push(rv); continue; }
+      const ls=JSON.stringify(lv), rs=JSON.stringify(rv);
+      if(ls===rs){ res.push(lv); continue; }
+      if(bv){
+        const bs=JSON.stringify(bv);
+        res.push((rs!==bs && ls===bs) ? rv : lv);
+      } else {
+        res.push(lv);
+      }
+    }
+    return res;
+  };
+  const outIds = new Set(out.map(x => x.subtitle_id));
+  const merged = Object.assign({}, local, {
+    subtitles: out,
+    videos: mergeById('videos', 'video_id'),
+    speakers: mergeById('speakers', 'speaker_id'),
+    battle_scenes: mergeById('battle_scenes', 'scene_id'),
+    choice_sets: mergeById('choice_sets', 'choice_set_id').filter(c => !c.anchor_subtitle_id || outIds.has(c.anchor_subtitle_id))
+  });
   return {merged, conflicts};
 }
 
@@ -869,7 +901,7 @@ function openSyncSheet(){
       S.ds = merged; S.cfg.base_sha = sha || '';
       if(!conflicts.length){
         S.base = JSON.parse(JSON.stringify(merged));
-        S.dirty = 0; S.cfg.last_synced_at = new Date().toISOString();
+        S.dirty = 0; S.remoteChanged = false; S.cfg.last_synced_at = new Date().toISOString();
         saveState(); render(); toast(`동기화 완료 · ${merged.subtitles.length.toLocaleString()}건`); bg.remove();
         return;
       }
@@ -942,7 +974,7 @@ function openSyncSheet(){
       }
       S.cfg.base_sha = r.sha || ''; S.cfg.last_synced_at = new Date().toISOString();
       S.base = JSON.parse(JSON.stringify(S.ds));
-      S.dirty = 0; saveState(); render();
+      S.dirty = 0; S.remoteChanged = false; saveState(); render();
       toast(autoMerged ? '자동 병합 후 업로드 완료!' : 'GitHub 업로드 완료!');
       bg.remove();
     }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(friendlyFetchErr(err))}</span>`; }
@@ -963,6 +995,19 @@ window.addEventListener('pagehide', saveState);
 document.addEventListener('visibilitychange', () => { if(document.visibilityState==='hidden') saveState(); });
 render();
 hydrateDb(S.cfg.path);
+async function checkRemoteSha(){
+  if(!S.cfg.owner || !S.cfg.repo || !ghToken() || !navigator.onLine) return;
+  try{
+    const r = await fetch(ghUrl(null, true), {headers:ghHeaders(false, false), cache:'no-store'});
+    if(!r.ok) return;
+    const b = await r.json();
+    if(b && b.sha){
+      S.remoteChanged = (b.sha !== (S.cfg.base_sha || ''));
+      updateHeader();
+    }
+  }catch(_){}
+}
+setTimeout(checkRemoteSha, 600);
 
 if('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')){
   window.addEventListener('load', () => {
