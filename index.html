@@ -445,31 +445,44 @@ function friendlyFetchErr(err){
   return m;
 }
 async function ghListProfiles(){
-  const r = await fetch(ghUrl('profiles', true), {headers:ghHeaders(false, false)});
+  const r = await fetch(ghUrl('profiles', true), {headers:ghHeaders(false, false), cache:'no-store'});
   if(r.status === 404) return [];
   if(!r.ok) throw new Error(`DB 목록 조회 실패 (${r.status})`);
   const items = await r.json();
   if(!Array.isArray(items)) return [];
   return items.filter(x => x.type === 'dir').map(x => `profiles/${x.name}/final.json`);
 }
+function b64ToUtf8(b64){
+  const bin = atob(b64.replace(/\s+/g,''));
+  const bytes = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
 async function ghPullRaw(){
-  const r = await fetch(ghUrl(null, true), {headers:ghHeaders(false, false)});
+  const r = await fetch(ghUrl(null, true), {headers:ghHeaders(false, false), cache:'no-store'});
   if(r.status === 404) return {ds:null, sha:null};
   if(!r.ok) throw new Error(`GitHub 조회 실패 (${r.status})`);
   const body = await r.json();
   let text = '';
   if(body.encoding === 'base64' && body.content){
-    const bin = atob(body.content.replace(/\n/g,''));
-    const bytes = new Uint8Array(bin.length);
-    for(let i=0;i<bin.length;i++) bytes[i]=bin.charCodeAt(i);
-    text = new TextDecoder('utf-8').decode(bytes);
+    text = b64ToUtf8(body.content);
+  } else if(body.git_url){
+    // 1MB 초과 파일: Contents API와 다른 URL인 Git Blob API로 받아 캐시 충돌·CORS 모두 회피
+    const r2 = await fetch(body.git_url, {headers:ghHeaders(false, true), cache:'no-store'});
+    if(!r2.ok) throw new Error(`대용량 파일 조회 실패 (${r2.status})`);
+    text = await r2.text();
   } else {
-    // 1MB 초과 파일은 raw.githubusercontent.com CORS 오류 방지를 위해 api.github.com raw 헤더로 재조회
-    const r2 = await fetch(ghUrl(null, true), {headers:ghHeaders(false, true)});
+    const rawUrl = ghUrl(null, true) + (ghUrl(null, true).includes('?') ? '&' : '?') + '_t=' + Date.now();
+    const r2 = await fetch(rawUrl, {headers:ghHeaders(false, true), cache:'no-store'});
     if(!r2.ok) throw new Error(`대용량 파일 조회 실패 (${r2.status})`);
     text = await r2.text();
   }
-  return {ds: JSON.parse(text), sha: body.sha};
+  let parsed = JSON.parse(text);
+  // 혹시 Git Blob JSON({content, encoding:'base64'})이 그대로 돌아온 경우 한 번 더 디코딩
+  if(parsed && !Array.isArray(parsed.subtitles) && parsed.encoding === 'base64' && parsed.content){
+    parsed = JSON.parse(b64ToUtf8(parsed.content));
+  }
+  return {ds: parsed, sha: body.sha};
 }
 async function ghPushRaw(ds, sha){
   const jsonStr = JSON.stringify(ds, null, 2);
@@ -584,7 +597,8 @@ function openSyncSheet(){
       if(!remote){ msg.innerHTML = '<span style="color:#ff7b72">원격 파일이 없습니다. 먼저 PC에서 올리기 하세요.</span>'; return; }
       const remoteSubs = Array.isArray(remote.subtitles) ? remote.subtitles : [];
       if(!remoteSubs.length){
-        msg.innerHTML = `<span style="color:#ff7b72">파일을 받았지만 대사(subtitles)가 0건입니다. 경로(${esc(normPath(S.cfg.path))})를 확인하세요.</span>`;
+        const ks = remote && typeof remote === 'object' ? Object.keys(remote).slice(0,8).join(', ') : typeof remote;
+        msg.innerHTML = `<span style="color:#ff7b72">파일을 받았지만 대사(subtitles)가 0건입니다. 경로(${esc(normPath(S.cfg.path))}) · 응답 키: [${esc(ks)}]</span>`;
         return;
       }
       const {merged, conflicts} = merge3(S.ds, remote, S.base);
