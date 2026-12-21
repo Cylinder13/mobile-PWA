@@ -18,7 +18,7 @@
   header{position:sticky;top:0;z-index:20;background:rgba(22,27,34,.96);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);padding:10px 12px}
   .top-row{display:flex;align-items:center;gap:8px}
   .title{font-weight:700;font-size:15px}
-  .sync-pill{margin-left:auto;font-size:11px;padding:4px 10px;border-radius:999px;background:rgba(210,153,34,.18);color:#e3b341;border:1px solid rgba(210,153,34,.35);cursor:pointer;font-weight:600}
+  .sync-pill{font-size:11px;padding:4px 10px;border-radius:999px;background:rgba(210,153,34,.18);color:#e3b341;border:1px solid rgba(210,153,34,.35);cursor:pointer;font-weight:600}
   .sync-pill.ok{background:rgba(63,185,80,.16);color:#56d364;border-color:rgba(63,185,80,.35)}
   .prog-wrap{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:11.5px;color:var(--mute)}
   .prog-bar{flex:1;height:6px;background:var(--card2);border-radius:999px;overflow:hidden}
@@ -31,6 +31,8 @@
   .btn.ok{background:rgba(63,185,80,.2);color:#56d364;border-color:rgba(63,185,80,.45)}
   .btn.warn{background:rgba(210,153,34,.2);color:#e3b341;border-color:rgba(210,153,34,.45)}
   .btn.on{border-color:var(--pri);color:#79c0ff;background:rgba(88,166,255,.15)}
+  .btn.bad{background:rgba(248,81,73,.16);color:#ff7b72;border-color:rgba(248,81,73,.4)}
+  .ver-badge{font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:999px;background:var(--card2);color:var(--mute);border:1px solid var(--line);margin-left:auto}
   main{flex:1;padding:12px 12px 88px;overflow-y:auto}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
   .meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--mute)}
@@ -71,6 +73,7 @@
   <header>
     <div class="top-row">
       <div class="title">스타레일 DB 모바일</div>
+      <span class="ver-badge" title="모바일 PWA 버전">v4</span>
       <button class="sync-pill" id="syncBtn">동기화 설정</button>
     </div>
     <div class="prog-wrap">
@@ -293,6 +296,10 @@ function render(){
       <div style="margin-top:5px;font-size:14px">${renderRich(getText(it))}</div>
     </div>`).join('');
     app.querySelectorAll('.list-item').forEach(el => el.onclick = () => { S.idx=Number(el.dataset.i); S.view='card'; S.editing=false; render(); });
+    requestAnimationFrame(() => {
+      const cur = app.querySelector('.list-item.cur');
+      if(cur) cur.scrollIntoView({block:'center'});
+    });
     return;
   }
   dock.style.display='flex';
@@ -333,7 +340,10 @@ function render(){
     <div class="spk-row">
       <span class="spk-name">${esc(it.speaker_name||'(화자 없음)')}</span>
       ${prov.original_speaker?`<span class="b-orig">원본: ${esc(prov.original_speaker)}</span>`:''}
-      <button class="btn sm" id="goEdit" style="margin-left:auto">수정</button>
+      <div style="margin-left:auto;display:flex;gap:6px">
+        <button class="btn sm" id="goEdit">수정</button>
+        <button class="btn sm bad" id="goDel">삭제</button>
+      </div>
     </div>
     <div class="dialogue">${renderRich(getText(it))}</div>
     ${choicesHtml}
@@ -360,6 +370,21 @@ function render(){
 
   if(document.getElementById('chToggle')) document.getElementById('chToggle').onclick = () => { S.showChoices=!S.showChoices; render(); };
   if(document.getElementById('goEdit')) document.getElementById('goEdit').onclick = () => { S.editing=true; render(); };
+  if(document.getElementById('goDel')) document.getElementById('goDel').onclick = () => {
+    const label = `#${(it.order??S.idx)+1} (${(getText(it)||'').slice(0,24)})`;
+    if(!confirm(`${label} 대사를 삭제할까요?`)) return;
+    const delId = it.subtitle_id;
+    S.ds.subtitles = S.ds.subtitles.filter(x => x.subtitle_id !== delId);
+    if(Array.isArray(S.ds.choice_sets)){
+      S.ds.choice_sets = S.ds.choice_sets.filter(c => c.anchor_subtitle_id !== delId);
+    }
+    S.idx = Math.max(0, Math.min(S.idx, S.ds.subtitles.length - 1));
+    S.editing = false;
+    S.dirty++;
+    saveState();
+    toast('대사 삭제됨');
+    render();
+  };
   if(document.getElementById('eCancel')) document.getElementById('eCancel').onclick = () => { S.editing=false; render(); };
   if(document.getElementById('bRuby')){
     const ta = document.getElementById('eTxt');
