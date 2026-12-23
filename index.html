@@ -76,7 +76,7 @@
   <header>
     <div class="top-row">
       <div class="title">스타레일 DB 모바일</div>
-      <span class="ver-badge" title="모바일 PWA 버전">v7</span>
+      <span class="ver-badge" title="모바일 PWA 버전">v9</span>
       <button class="sync-pill" id="syncBtn">동기화 설정</button>
     </div>
     <div class="prog-wrap">
@@ -151,6 +151,35 @@ async function idbSet(key, val){
   }catch(_){ return false; }
 }
 
+// 주기적 자동 백업 (DB별 최근 5개 스냅샷을 IndexedDB에 보관)
+const MAX_BACKUPS = 5;
+let _lastBackupDirty = -1;
+let _lastBackupTs = 0;
+let _autoPushing = false;
+async function saveBackupSnapshot(reason='자동 백업', force=false){
+  if(!S.ds || !Array.isArray(S.ds.subtitles) || !S.ds.subtitles.length) return false;
+  const now = Date.now();
+  if(!force && S.dirty === _lastBackupDirty && now - _lastBackupTs < 60000) return false;
+  const p = normPath(S.cfg.path);
+  const k = dbKey('backups', p);
+  const list = (await idbGet(k)) || [];
+  const snap = {
+    ts: new Date().toISOString(),
+    reason,
+    count: S.ds.subtitles.length,
+    dirty: Number(S.dirty || 0),
+    ds: JSON.parse(JSON.stringify(S.ds))
+  };
+  list.unshift(snap);
+  while(list.length > MAX_BACKUPS) list.pop();
+  const ok = await idbSet(k, list);
+  if(ok){ _lastBackupDirty = S.dirty; _lastBackupTs = now; }
+  return ok;
+}
+async function listBackupSnapshots(){
+  return (await idbGet(dbKey('backups', normPath(S.cfg.path)))) || [];
+}
+
 const _initCfg = loadJSON(LS_CFG, {owner:'', repo:'', branch:'main', path:'profiles/default/final.json', token:'', base_sha:'', last_synced_at:''});
 _initCfg.path = normPath(_initCfg.path);
 const _initPaths = Array.from(new Set([...(loadJSON(LS_PATHS, []) || []), _initCfg.path]));
@@ -183,6 +212,7 @@ const S = {
   curId: _initMeta.cur_id || '',
   view: 'card', editing: false, showChoices: true,
   showSpaces: loadJSON('hsr_show_spaces_v1', true) !== false,
+  pendingConflicts: loadJSON(dbKey('conflicts', _initCfg.path), []) || [],
 };
 S.cfg.base_sha = _initMeta.base_sha || '';
 S.cfg.last_synced_at = _initMeta.last_synced_at || '';
@@ -208,14 +238,21 @@ function saveState(){
   // 대용량 DB 본문은 IndexedDB에 저장 (localStorage 5MB 한도 초과 방지)
   idbSet(dbKey('ds', p), S.ds || null);
   idbSet(dbKey('base', p), S.base || null);
+  idbSet(dbKey('conflicts', p), S.pendingConflicts || []);
+  try{ localStorage.setItem(dbKey('conflicts', p), JSON.stringify(S.pendingConflicts || [])); }catch(_){}
+  if(S.dirty > 0 && S.dirty !== _lastBackupDirty && S.dirty % 10 === 0){
+    saveBackupSnapshot(`편집 ${S.dirty}건`);
+  }
 }
 async function hydrateDb(path){
   const p = normPath(path);
   const ds = (await idbGet(dbKey('ds', p))) || loadJSON(dbKey('ds', p), null);
   const base = (await idbGet(dbKey('base', p))) || loadJSON(dbKey('base', p), null);
+  const confs = (await idbGet(dbKey('conflicts', p))) || loadJSON(dbKey('conflicts', p), []);
   if(normPath(S.cfg.path) === p){
     S.ds = ds;
     S.base = base;
+    S.pendingConflicts = Array.isArray(confs) ? confs : [];
     const meta = loadDbMeta(p);
     const subs = (ds && Array.isArray(ds.subtitles)) ? ds.subtitles : [];
     if(meta.cur_id){
@@ -236,6 +273,7 @@ function switchDbPath(newPath){
   const meta = loadDbMeta(p);
   S.ds = loadJSON(dbKey('ds', p), null);
   S.base = loadJSON(dbKey('base', p), null);
+  S.pendingConflicts = loadJSON(dbKey('conflicts', p), []) || [];
   S.dirty = Number(meta.dirty || 0);
   S.cfg.base_sha = meta.base_sha || '';
   S.cfg.last_synced_at = meta.last_synced_at || '';
@@ -308,6 +346,8 @@ function updateHeader(){
   const sb = document.getElementById('syncBtn');
   if(!S.cfg.owner || !S.cfg.repo || !S.cfg.token){
     sb.textContent = '동기화 설정'; sb.className = 'sync-pill';
+  } else if(S.pendingConflicts && S.pendingConflicts.length > 0){
+    sb.textContent = `충돌 보관 ${S.pendingConflicts.length}건`; sb.className = 'sync-pill';
   } else if(S.remoteChanged && S.dirty > 0){
     sb.textContent = `양쪽 변경 (${S.dirty}건)`; sb.className = 'sync-pill';
   } else if(S.remoteChanged){
@@ -470,11 +510,7 @@ function render(){
     if(newTxt){
       it.corrected_text = newTxt;
       it.correction_status = 'auto_applied';
-      it.correction_evidence = it.correction_evidence || {ocr_segment_ids:[], frames_agreeing:0, char_diff:[], cross_video_matches:[], ai_judgment_ids:[]};
-      if(!it.correction_evidence.ai_judgment_ids.includes('human_edit')) it.correction_evidence.ai_judgment_ids.push('human_edit');
     }
-    it.verification_status = 'verified';
-    it.provenance.reviewed_by = 'human';
     it.provenance.updated_at = new Date().toISOString();
     it.provenance.updated_by = 'mobile';
     S.dirty++; S.editing=false; saveState(); toast('로컬에 저장됨'); render();
@@ -490,9 +526,10 @@ function render(){
     it.verification_status = 'verified';
     if(it.correction_status === 'pending_review'){ it.correction_status='none'; it.corrected_text=null; }
     it.provenance = Object.assign({}, it.provenance||{}, {reviewed_by:'human', updated_at:new Date().toISOString(), updated_by:'mobile'});
-    S.dirty++; saveState(); toast('수동 완료 ✓');
+    S.dirty++; saveState(); toast('수동 완료 ✓ · 동기화 중...');
     if(S.idx < subs.length-1) S.idx++;
     render();
+    silentPushGh('수동 검토 완료');
   };
 }
 
@@ -634,7 +671,7 @@ function openChoiceSheet(it){
     });
     if(bg.querySelector('#cClear')) bg.querySelector('#cClear').onclick = () => {
       S.ds.choice_sets = S.ds.choice_sets.filter(c => c.anchor_subtitle_id !== it.subtitle_id);
-      S.dirty++; saveState(); toast('선택지 지정 취소됨'); bg.remove(); render();
+      S.dirty++; saveState(); saveBackupSnapshot('선택지 삭제', true); toast('선택지 삭제됨 · 동기화 중...'); bg.remove(); render(); silentPushGh('선택지 삭제');
     };
     bg.querySelector('#cSave').onclick = () => {
       syncDraft();
@@ -653,7 +690,7 @@ function openChoiceSheet(it){
           options: cleanOpts
         });
       }
-      S.dirty++; saveState(); toast('선택지 저장됨'); bg.remove(); render();
+      S.dirty++; saveState(); saveBackupSnapshot('선택지 저장', true); toast('선택지 저장됨 · 즉시 동기화 중...'); bg.remove(); render(); silentPushGh('선택지 저장');
     };
   };
   document.body.appendChild(bg);
@@ -755,6 +792,35 @@ function subSig(sub){
   delete p.updated_at; delete p.updated_by;
   return JSON.stringify({o:sub.order, st:sub.start_time, ot:sub.original_text, ct:sub.corrected_text, sp:sub.speaker_name, vs:sub.verification_status, p});
 }
+function mergePendingConflicts(existing, incoming){
+  const map = new Map();
+  (existing||[]).forEach(c => { if(c && c.id) map.set(c.id, c); });
+  (incoming||[]).forEach(c => { if(c && c.id) map.set(c.id, c); });
+  return Array.from(map.values());
+}
+function buildUploadKeepingRemote(merged, conflicts){
+  const upload = JSON.parse(JSON.stringify(merged));
+  const cmap = new Map((conflicts||[]).map(c => [c.id, c]));
+  if(!cmap.size) return upload;
+  const out = [];
+  const seen = new Set();
+  for(const s of (upload.subtitles || [])){
+    const id = s && s.subtitle_id;
+    if(cmap.has(id)){
+      const rsub = cmap.get(id).remote;
+      if(rsub != null){ out.push(rsub); seen.add(id); }
+    } else {
+      out.push(s);
+      if(id) seen.add(id);
+    }
+  }
+  cmap.forEach((c, id) => {
+    if(!seen.has(id) && c.remote != null) out.push(c.remote);
+  });
+  out.sort((a,b) => (Number(a.order ?? 1e9) - Number(b.order ?? 1e9)) || (Number(a.start_time||0) - Number(b.start_time||0)));
+  upload.subtitles = out;
+  return upload;
+}
 function merge3(local, remote, base){
   if(!local) return {merged:remote, conflicts:[]};
   const lMap = new Map((local.subtitles||[]).map(x=>[x.subtitle_id,x]));
@@ -845,9 +911,29 @@ function openSyncSheet(){
       <button class="btn pri" id="mPush" style="flex:1">GitHub에 올리기</button>
     </div>
     <div id="mMsg" style="margin-top:10px;font-size:12.5px"></div>
+    <div id="mBakWrap" style="margin-top:12px;border-top:1px solid var(--line);padding-top:8px;font-size:11.5px;color:var(--mute)">자동 백업 목록 불러오는 중...</div>
   </div>`;
   document.body.appendChild(bg);
   const msg = bg.querySelector('#mMsg');
+  const bakWrap = bg.querySelector('#mBakWrap');
+  const renderBackups = async () => {
+    const list = await listBackupSnapshots();
+    if(!list.length){ bakWrap.innerHTML = '자동 백업: 아직 없음 (10건 수정·3분마다·선택지 저장 시 자동 생성)'; return; }
+    bakWrap.innerHTML = `<div style="font-weight:700;margin-bottom:4px">최근 자동 백업 (${list.length}/${MAX_BACKUPS})</div>` +
+      list.map((b, i) => `<div style="display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.06)">
+        <span>${esc(b.ts.replace('T',' ').slice(0,16))} · ${esc(b.reason||'자동')} (${b.count}건)</span>
+        <button class="btn sm bakRestore" data-i="${i}" type="button">복원</button>
+      </div>`).join('');
+    bakWrap.querySelectorAll('.bakRestore').forEach(btn => btn.onclick = async () => {
+      const idx = Number(btn.dataset.i);
+      const b = list[idx];
+      if(!b || !confirm(`${b.ts.replace('T',' ').slice(0,16)} (${b.reason}) 백업으로 복원할까요?`)) return;
+      S.ds = JSON.parse(JSON.stringify(b.ds));
+      S.dirty++; saveState(); render();
+      toast('백업에서 복원됨'); bg.remove();
+    });
+  };
+  renderBackups();
   const sel = bg.querySelector('#cPathSel');
   const cPath = bg.querySelector('#cPath');
   const saveCfg = () => {
@@ -897,14 +983,18 @@ function openSyncSheet(){
         msg.innerHTML = `<span style="color:#ff7b72">파일을 받았지만 대사(subtitles)가 0건입니다. 경로(${esc(normPath(S.cfg.path))}) · 응답 키: [${esc(ks)}]</span>`;
         return;
       }
-      const {merged, conflicts} = merge3(S.ds, remote, S.base);
+      await saveBackupSnapshot('병합 전 백업', true);
+      const {merged, conflicts: newConflicts} = merge3(S.ds, remote, S.base);
+      const conflicts = mergePendingConflicts(S.pendingConflicts, newConflicts);
       S.ds = merged; S.cfg.base_sha = sha || '';
       if(!conflicts.length){
+        S.pendingConflicts = [];
         S.base = JSON.parse(JSON.stringify(merged));
         S.dirty = 0; S.remoteChanged = false; S.cfg.last_synced_at = new Date().toISOString();
         saveState(); render(); toast(`동기화 완료 · ${merged.subtitles.length.toLocaleString()}건`); bg.remove();
         return;
       }
+      S.pendingConflicts = conflicts;
       saveState(); render();
       const picks = {};
       conflicts.forEach(c => picks[c.id]='local');
@@ -935,6 +1025,7 @@ function openSyncSheet(){
             else subs.push(c.remote);
           }
         });
+        S.pendingConflicts = [];
         S.base = JSON.parse(JSON.stringify(S.ds));
         S.cfg.last_synced_at = new Date().toISOString();
         saveState(); render(); toast('충돌 해결 완료'); bg.remove();
@@ -957,15 +1048,22 @@ function openSyncSheet(){
           r = await ghPushRaw(S.ds, null);
         } else {
           const {merged, conflicts} = merge3(S.ds, remote, S.base);
+          let uploadDs = merged;
           if(conflicts.length){
-            S.ds = merged; S.cfg.base_sha = rSha || '';
-            saveState(); render();
-            msg.innerHTML = `<span style="color:#e3b341">충돌 ${conflicts.length}건이 있어 업로드하지 않았습니다. [받아오기 · 병합]으로 충돌을 해결해 주세요.</span>`;
-            return;
+            uploadDs = buildUploadKeepingRemote(merged, conflicts);
+            S.pendingConflicts = mergePendingConflicts(S.pendingConflicts, conflicts);
           }
           S.ds = merged; S.cfg.base_sha = rSha || '';
           autoMerged = true;
-          r = await ghPushRaw(S.ds, rSha || null);
+          r = await ghPushRaw(uploadDs, rSha || null);
+          if(!r.conflict){
+            S.cfg.base_sha = r.sha || ''; S.cfg.last_synced_at = new Date().toISOString();
+            S.base = JSON.parse(JSON.stringify(uploadDs));
+            S.dirty = 0; S.remoteChanged = false; saveState(); render();
+            toast(conflicts.length ? `겹치지 않은 대사 업로드 완료 · 충돌 ${S.pendingConflicts.length}건 보관` : '자동 병합 후 업로드 완료!');
+            bg.remove();
+            return;
+          }
         }
       }
       if(r.conflict){
@@ -980,6 +1078,71 @@ function openSyncSheet(){
     }catch(err){ msg.innerHTML = `<span style="color:#ff7b72">${esc(friendlyFetchErr(err))}</span>`; }
   };
 }
+
+async function silentPushGh(reason='자동 동기화'){
+  if(_autoPushing) return false;
+  if(!S.ds || !S.cfg.owner || !S.cfg.repo || !ghToken()) return false;
+  if(navigator.onLine === false){
+    if(reason.includes('선택지')) toast(`${reason}됨 (오프라인 — 나중에 동기화)`);
+    return false;
+  }
+  _autoPushing = true;
+  try{
+    let r = await ghPushRaw(S.ds, S.cfg.base_sha || null);
+    let autoMerged = false;
+    if(r.conflict){
+      const {ds:remote, sha:rSha} = await ghPullRaw();
+      if(!remote){
+        r = await ghPushRaw(S.ds, null);
+      } else {
+        const {merged, conflicts} = merge3(S.ds, remote, S.base);
+        let uploadDs = merged;
+        if(conflicts.length){
+          uploadDs = buildUploadKeepingRemote(merged, conflicts);
+          S.pendingConflicts = mergePendingConflicts(S.pendingConflicts, conflicts);
+        }
+        S.ds = merged; S.cfg.base_sha = rSha || '';
+        autoMerged = true;
+        r = await ghPushRaw(uploadDs, rSha || null);
+        if(!r.conflict){
+          S.cfg.base_sha = r.sha || '';
+          S.cfg.last_synced_at = new Date().toISOString();
+          S.base = JSON.parse(JSON.stringify(uploadDs));
+          S.dirty = 0; S.remoteChanged = false;
+          saveState(); render();
+          toast(conflicts.length ? `${reason}: 겹치지 않은 대사 동기화 완료 · 충돌 ${S.pendingConflicts.length}건 보관` : `${reason}: 자동 병합 후 GitHub 동기화 완료`);
+          return true;
+        }
+      }
+    }
+    if(r.conflict){
+      if(reason.includes('선택지')) toast(`${reason}됨 (업로드 충돌 — 수동 동기화 필요)`);
+      return false;
+    }
+    S.cfg.base_sha = r.sha || '';
+    S.cfg.last_synced_at = new Date().toISOString();
+    S.base = JSON.parse(JSON.stringify(S.ds));
+    S.dirty = 0; S.remoteChanged = false;
+    saveState(); render();
+    toast(autoMerged ? `${reason}: 자동 병합 후 GitHub 동기화 완료` : `${reason}: GitHub 동기화 완료`);
+    return true;
+  }catch(_){
+    if(reason.includes('선택지')) toast(`${reason}됨 (동기화 실패 — 로컬에 보관됨)`);
+    return false;
+  }finally{
+    _autoPushing = false;
+  }
+}
+
+setInterval(async()=>{
+  try{
+    if(!S.ds || S.dirty <= 0) return;
+    await saveBackupSnapshot('주기적 자동 백업');
+    if(navigator.onLine !== false && S.cfg.owner && S.cfg.repo && ghToken() && !_autoPushing){
+      await silentPushGh('주기적 자동 백업');
+    }
+  }catch(_){}
+}, 180000);
 
 document.getElementById('tabCard').onclick = () => { S.view='card'; render(); };
 document.getElementById('tabList').onclick = () => { S.view='list'; render(); };
