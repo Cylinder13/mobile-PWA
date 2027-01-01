@@ -34,7 +34,6 @@
   .btn.bad{background:rgba(248,81,73,.16);color:#ff7b72;border-color:rgba(248,81,73,.4)}
   .ws-dot{color:rgba(139,148,158,.55);font-weight:700;user-select:none}
   .ws-nl{color:rgba(88,166,255,.55);font-size:11px;user-select:none}
-  .b-bat{font-size:11px;padding:2px 6px;border-radius:6px;background:rgba(248,81,73,.18);color:#ff9492;border:1px solid rgba(248,81,73,.4);font-weight:600}
   .ver-badge{font-size:10.5px;font-weight:700;padding:3px 7px;border-radius:999px;background:var(--card2);color:var(--mute);border:1px solid var(--line);margin-left:auto}
   main{flex:1;padding:12px 12px 88px;overflow-y:auto}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -48,6 +47,8 @@
   .yt-btn{margin-left:auto;text-decoration:none;font-size:12px;color:#ff7b72;background:rgba(248,81,73,.14);border:1px solid rgba(248,81,73,.35);padding:4px 9px;border-radius:7px;font-weight:600}
   .spk-row{display:flex;align-items:center;gap:6px;margin-top:12px}
   .spk-name{font-size:16px;font-weight:800;color:#fff}
+  .spk-disp{font-size:12px;font-weight:500;color:var(--mute);opacity:.92}
+  .list-spk{font-size:13px;font-weight:700;color:#fff}
   .b-orig{font-size:10.5px;background:rgba(163,113,247,.22);color:#d2a8ff;padding:2px 6px;border-radius:999px;font-weight:600}
   .b-chk{font-size:10.5px;background:rgba(139,148,158,.15);color:#c9d1d9;padding:2px 6px;border-radius:6px;border:1px solid var(--line)}
   .dialogue{font-size:19px;line-height:1.65;margin-top:12px;padding:14px 12px;background:var(--bg);border:1px solid var(--line);border-radius:11px;min-height:92px;word-break:keep-all}
@@ -76,7 +77,7 @@
   <header>
     <div class="top-row">
       <div class="title">스타레일 DB 모바일</div>
-      <span class="ver-badge" title="모바일 PWA 버전">v9</span>
+      <span class="ver-badge" title="모바일 PWA 버전">v10</span>
       <button class="sync-pill" id="syncBtn">동기화 설정</button>
     </div>
     <div class="prog-wrap">
@@ -198,14 +199,65 @@ if(!localStorage.getItem(dbKey('ds', _initCfg.path)) && localStorage.getItem(LS_
 }
 
 function loadDbMeta(path){
-  return loadJSON(dbKey('meta', path), {base_sha:'', dirty:0, last_synced_at:''});
+  return loadJSON(dbKey('meta', path), {base_sha:'', dirty:0, last_synced_at:'', db_name:''});
 }
+const dbLabelForPath = (p, dsOverride=null) => {
+  const np = normPath(p);
+  if(dsOverride && typeof dsOverride.db_name === 'string' && dsOverride.db_name.trim()){
+    return dsOverride.db_name.trim();
+  }
+  if(typeof S !== 'undefined' && S && S.cfg && normPath(S.cfg.path) === np && S.ds && typeof S.ds.db_name === 'string' && S.ds.db_name.trim()){
+    return S.ds.db_name.trim();
+  }
+  const meta = loadDbMeta(np);
+  if(meta && typeof meta.db_name === 'string' && meta.db_name.trim()){
+    return meta.db_name.trim();
+  }
+  return dbLabel(np);
+};
+function _parseOrder(val){
+  if(val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+function compareSubs(a, b){
+  const oa = _parseOrder(a && a.order);
+  const ob = _parseOrder(b && b.order);
+  const hasA = oa !== null ? 0 : 1;
+  const hasB = ob !== null ? 0 : 1;
+  if(hasA !== hasB) return hasA - hasB;
+  if(hasA === 0 && oa !== ob) return oa - ob;
+  const ta = Number(a && a.start_time);
+  const tb = Number(b && b.start_time);
+  const vta = Number.isFinite(ta) ? ta : 0;
+  const vtb = Number.isFinite(tb) ? tb : 0;
+  if(vta !== vtb) return vta - vtb;
+  return String((a && a.subtitle_id) || '').localeCompare(String((b && b.subtitle_id) || ''));
+}
+function sortSubs(list){
+  if(!Array.isArray(list)) return [];
+  return list.slice().sort(compareSubs);
+}
+function ensureSortedDs(ds, preserveCurId=false){
+  if(!ds || !Array.isArray(ds.subtitles)) return ds;
+  const targetId = (preserveCurId && typeof S !== 'undefined' && S) ? (S.curId || '') : '';
+  ds.subtitles = sortSubs(ds.subtitles);
+  if(preserveCurId && targetId && typeof S !== 'undefined' && S){
+    const found = ds.subtitles.findIndex(x => x && x.subtitle_id === targetId);
+    if(found >= 0) S.idx = found;
+  }
+  return ds;
+}
+const dispOrderNum = (sub, fallbackIdx) => {
+  const o = _parseOrder(sub && sub.order);
+  return (o !== null ? o : fallbackIdx) + 1;
+};
 const _initMeta = loadDbMeta(_initCfg.path);
 
 const S = {
   cfg: _initCfg,
   paths: _initPaths,
-  ds: loadJSON(dbKey('ds', _initCfg.path), null),
+  ds: ensureSortedDs(loadJSON(dbKey('ds', _initCfg.path), null), false),
   base: loadJSON(dbKey('base', _initCfg.path), null),
   dirty: Number(_initMeta.dirty || 0),
   idx: Number(_initMeta.idx || 0),
@@ -217,6 +269,24 @@ const S = {
 S.cfg.base_sha = _initMeta.base_sha || '';
 S.cfg.last_synced_at = _initMeta.last_synced_at || '';
 
+function saveMetaOnly(){
+  const p = normPath(S.cfg.path);
+  try{
+    const _curSub = (S.ds && Array.isArray(S.ds.subtitles) && S.ds.subtitles[S.idx]) ? S.ds.subtitles[S.idx] : null;
+    if(_curSub && _curSub.subtitle_id) S.curId = _curSub.subtitle_id;
+    const prevMeta = loadDbMeta(p);
+    const dbName = (S.ds && typeof S.ds.db_name === 'string' && S.ds.db_name.trim()) ? S.ds.db_name.trim() : (prevMeta.db_name || '');
+    localStorage.setItem(dbKey('meta', p), JSON.stringify({
+      base_sha: S.cfg.base_sha || '',
+      dirty: Number(S.dirty || 0),
+      last_synced_at: S.cfg.last_synced_at || '',
+      count: (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles.length : 0,
+      idx: Number(S.idx || 0),
+      cur_id: S.curId || '',
+      db_name: dbName
+    }));
+  }catch(_){}
+}
 function saveState(){
   const p = normPath(S.cfg.path);
   S.cfg.path = p;
@@ -224,16 +294,7 @@ function saveState(){
   try{
     localStorage.setItem(LS_CFG, JSON.stringify(S.cfg));
     localStorage.setItem(LS_PATHS, JSON.stringify(S.paths));
-    const _curSub = (S.ds && Array.isArray(S.ds.subtitles) && S.ds.subtitles[S.idx]) ? S.ds.subtitles[S.idx] : null;
-    if(_curSub && _curSub.subtitle_id) S.curId = _curSub.subtitle_id;
-    localStorage.setItem(dbKey('meta', p), JSON.stringify({
-      base_sha: S.cfg.base_sha || '',
-      dirty: Number(S.dirty || 0),
-      last_synced_at: S.cfg.last_synced_at || '',
-      count: (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles.length : 0,
-      idx: Number(S.idx || 0),
-      cur_id: S.curId || ''
-    }));
+    saveMetaOnly();
   }catch(_){}
   // 대용량 DB 본문은 IndexedDB에 저장 (localStorage 5MB 한도 초과 방지)
   idbSet(dbKey('ds', p), S.ds || null);
@@ -250,17 +311,21 @@ async function hydrateDb(path){
   const base = (await idbGet(dbKey('base', p))) || loadJSON(dbKey('base', p), null);
   const confs = (await idbGet(dbKey('conflicts', p))) || loadJSON(dbKey('conflicts', p), []);
   if(normPath(S.cfg.path) === p){
-    S.ds = ds;
+    S.ds = ensureSortedDs(ds, false);
     S.base = base;
     S.pendingConflicts = Array.isArray(confs) ? confs : [];
     const meta = loadDbMeta(p);
-    const subs = (ds && Array.isArray(ds.subtitles)) ? ds.subtitles : [];
+    const subs = (S.ds && Array.isArray(S.ds.subtitles)) ? S.ds.subtitles : [];
     if(meta.cur_id){
       const foundIdx = subs.findIndex(x => x.subtitle_id === meta.cur_id);
       S.idx = foundIdx >= 0 ? foundIdx : Math.max(0, Math.min(Number(meta.idx||0), Math.max(0, subs.length-1)));
-      S.curId = meta.cur_id;
+      S.curId = foundIdx >= 0 ? meta.cur_id : ((subs[S.idx] && subs[S.idx].subtitle_id) || '');
     } else if(subs.length){
       S.idx = Math.max(0, Math.min(Number(meta.idx||0), subs.length-1));
+      S.curId = (subs[S.idx] && subs[S.idx].subtitle_id) || '';
+    }
+    if(S.ds && typeof S.ds.db_name === 'string' && S.ds.db_name.trim()){
+      saveMetaOnly();
     }
     render();
   }
@@ -271,7 +336,7 @@ function switchDbPath(newPath){
   S.cfg.path = p;
   if(!S.paths.includes(p)) S.paths.push(p);
   const meta = loadDbMeta(p);
-  S.ds = loadJSON(dbKey('ds', p), null);
+  S.ds = ensureSortedDs(loadJSON(dbKey('ds', p), null), false);
   S.base = loadJSON(dbKey('base', p), null);
   S.pendingConflicts = loadJSON(dbKey('conflicts', p), []) || [];
   S.dirty = Number(meta.dirty || 0);
@@ -298,21 +363,32 @@ const renderRich = t => {
   return s;
 };
 const isHumanVerified = sub => effStatus(sub) === 'verified_human';
-const getBattleFor = sub => {
-  const list = (S.ds && Array.isArray(S.ds.battle_scenes)) ? S.ds.battle_scenes : [];
-  if(!list.length) return null;
-  const subs = getSubs();
-  const idxMap = new Map(subs.map((x,i)=>[x.subtitle_id, i]));
-  const curIdx = idxMap.get(sub.subtitle_id);
-  for(const b of list){
-    if(b.start_subtitle_id === sub.subtitle_id || b.end_subtitle_id === sub.subtitle_id) return b;
-    const si = idxMap.get(b.start_subtitle_id);
-    const ei = idxMap.get(b.end_subtitle_id);
-    if(si !== undefined && ei !== undefined && curIdx !== undefined){
-      if(curIdx >= Math.min(si,ei) && curIdx <= Math.max(si,ei)) return b;
-    }
-  }
-  return null;
+const isMaskedSpeaker = name => {
+  const s = String(name || '').trim();
+  return Boolean(s) && /^[?？]+$/.test(s);
+};
+const getDisplaySpeaker = sub => {
+  const prov = (sub && sub.provenance) || {};
+  const ds = String(prov.display_speaker || '').trim();
+  if(ds) return ds;
+  const os = String(prov.original_speaker || '').trim();
+  if(os) return os;
+  return String((sub && sub.speaker_name) || '').trim();
+};
+const formatSpeakerHtml = (sub, large=false) => {
+  const v = String((sub && sub.speaker_name) || '').trim();
+  const d = getDisplaySpeaker(sub);
+  const showDiff = Boolean(d && d !== v);
+  const cls = large ? 'spk-name' : 'list-spk';
+  const diffHtml = showDiff ? ` <span class="spk-disp" title="표시 화자(화면 표기): ${esc(d)}">(${esc(d)})</span>` : '';
+  return `<span class="${cls}">${esc(v || (large ? '(화자 없음)' : '-'))}</span>${diffHtml}`;
+};
+const formatSpeakerText = sub => {
+  if(!sub) return '';
+  const v = String(sub.speaker_name || '').trim();
+  const d = getDisplaySpeaker(sub);
+  if(!v && !d) return '';
+  return (d && d !== v) ? `${v} (${d})` : (v || d);
 };
 const effStatus = sub => {
   const vs = sub.verification_status || 'not_verified';
@@ -342,7 +418,7 @@ function updateHeader(){
   const done = subs.filter(x => effStatus(x)==='verified_human').length;
   const pct = subs.length ? Math.round(done/subs.length*100) : 0;
   document.getElementById('progFill').style.width = pct+'%';
-  document.getElementById('progTxt').textContent = `${dbLabel(S.cfg.path)} · ${done}/${subs.length}`;
+  document.getElementById('progTxt').textContent = `${dbLabelForPath(S.cfg.path)} · ${done}/${subs.length}`;
   const sb = document.getElementById('syncBtn');
   if(!S.cfg.owner || !S.cfg.repo || !S.cfg.token){
     sb.textContent = '동기화 설정'; sb.className = 'sync-pill';
@@ -364,6 +440,7 @@ function updateHeader(){
 }
 
 function render(){
+  if(S.ds && Array.isArray(S.ds.subtitles)) ensureSortedDs(S.ds, true);
   updateHeader();
   const app = document.getElementById('app');
   const dock = document.getElementById('dock');
@@ -379,13 +456,18 @@ function render(){
     return;
   }
   S.idx = Math.max(0, Math.min(S.idx, subs.length-1));
+  if(subs[S.idx] && subs[S.idx].subtitle_id) S.curId = subs[S.idx].subtitle_id;
   if(S.view==='list'){
     dock.style.display='none';
     app.innerHTML = subs.map((it,i) => `<div class="list-item ${i===S.idx?'cur':''}" data-i="${i}">
-      <div class="meta"><span class="st-dot st-${effStatus(it)}"></span><b>#${(it.order??i)+1}</b><span>${fmt(it.start_time)}</span>${getBattleFor(it)?'<span class="b-bat">전투</span>':''}${getChoicesFor(it).length?'<span class="b-chk">선택지</span>':''}<b style="color:#fff;margin-left:auto">${esc(it.speaker_name||'-')}</b></div>
+      <div class="meta"><span class="st-dot st-${effStatus(it)}"></span><b>#${dispOrderNum(it, i)}</b><span>${fmt(it.start_time)}</span>${getChoicesFor(it).length?'<span class="b-chk">선택지</span>':''}<span style="margin-left:auto;text-align:right">${formatSpeakerHtml(it, false)}</span></div>
       <div style="margin-top:5px;font-size:14px">${renderRich(getText(it))}</div>
     </div>`).join('');
-    app.querySelectorAll('.list-item').forEach(el => el.onclick = () => { S.idx=Number(el.dataset.i); S.view='card'; S.editing=false; saveState(); render(); });
+    app.querySelectorAll('.list-item').forEach(el => el.onclick = () => {
+      S.idx = Number(el.dataset.i);
+      S.curId = (subs[S.idx] && subs[S.idx].subtitle_id) || '';
+      S.view = 'card'; S.editing = false; saveState(); render();
+    });
     requestAnimationFrame(() => {
       const cur = app.querySelector('.list-item.cur');
       if(cur) cur.scrollIntoView({block:'center'});
@@ -410,9 +492,14 @@ function render(){
     </div>`).join('') : ''}
   </div>` : '';
 
+  const curVoice = String(it.speaker_name || '').trim();
+  const curDisp = getDisplaySpeaker(it);
+  const curVoiceInit = (curVoice && curVoice !== curDisp) ? curVoice : '';
   const bodyHtml = S.editing ? `${spkDl}<div class="edit-box">
-    <label style="font-size:12px;color:var(--mute)">화자 (???를 실명으로 바꾸면 원본 유지)</label>
-    <input id="eSpk" list="mSpkDl" value="${esc(it.speaker_name||'')}" placeholder="화자명 입력">
+    <label style="font-size:12px;color:var(--mute)">표시 화자 (게임 화면에 적힌 이름, 예: ???)</label>
+    <input id="eSpkDisp" list="mSpkDl" value="${esc(curDisp)}" placeholder="표시 화자 입력">
+    <label style="font-size:12px;color:var(--mute)">목소리 화자 (실제 인물 · 비우면 표시 화자와 동일)</label>
+    <input id="eSpkVoice" list="mSpkDl" value="${esc(curVoiceInit)}" placeholder="비우면 표시 화자와 동일">
     <label style="font-size:12px;color:var(--mute)">대사 (글자 선택 후 아래 버튼으로 루비·색상 적용)</label>
     <textarea id="eTxt" rows="4">${esc(getText(it))}</textarea>
     <div class="tool-bar">
@@ -428,11 +515,9 @@ function render(){
     </div>
   </div>` : `
     <div class="spk-row">
-      <span class="spk-name">${esc(it.speaker_name||'(화자 없음)')}</span>
-      ${prov.original_speaker?`<span class="b-orig">원본: ${esc(prov.original_speaker)}</span>`:''}
+      <div style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;min-width:0">${formatSpeakerHtml(it, true)}</div>
       <div style="margin-left:auto;display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
         <button class="btn sm" id="goChoice">${choiceOpts.length?'선택지 ▾':'선택지'}</button>
-        <button class="btn sm ${getBattleFor(it)?'bad':''}" id="goBattle">${getBattleFor(it)?'전투 해제':'전투'}</button>
         <button class="btn sm" id="goEdit">수정</button>
         <button class="btn sm bad" id="goDel">삭제</button>
       </div>
@@ -445,11 +530,11 @@ function render(){
     <div class="meta">
       <span class="st-dot st-${st}"></span>
       <span>${ST_LABEL[st]||st}</span>
-      <span>·</span><b>#${(it.order??S.idx)+1}</b>
+      <span>·</span><b>#${dispOrderNum(it, S.idx)}</b>
       <span>·</span><span>${fmt(it.start_time)}</span>
       <a class="yt-btn" href="${yt}" target="_blank" rel="noopener">유튜브 ↗</a>
     </div>
-    <div class="meta" style="margin-top:6px"><span>${esc(it.video_id)}</span>${prov.chunk_id?`<span class="b-chk">${esc(prov.chunk_id)}</span>`:''}${getBattleFor(it)?`<span class="b-bat">전투${getBattleFor(it).label?': '+esc(getBattleFor(it).label):''}</span>`:''}</div>
+    <div class="meta" style="margin-top:6px"><span>${esc(it.video_id)}</span>${prov.chunk_id?`<span class="b-chk">${esc(prov.chunk_id)}</span>`:''}</div>
     ${bodyHtml}
   </div>`;
 
@@ -463,21 +548,22 @@ function render(){
   if(document.getElementById('chToggle')) document.getElementById('chToggle').onclick = () => { S.showChoices=!S.showChoices; render(); };
   if(document.getElementById('goEdit')) document.getElementById('goEdit').onclick = () => { S.editing=true; render(); };
   if(document.getElementById('goDel')) document.getElementById('goDel').onclick = () => {
-    const label = `#${(it.order??S.idx)+1} (${(getText(it)||'').slice(0,24)})`;
+    const label = `#${dispOrderNum(it, S.idx)} (${(getText(it)||'').slice(0,24)})`;
     if(!confirm(`${label} 대사를 삭제할까요?`)) return;
     const delId = it.subtitle_id;
     S.ds.subtitles = S.ds.subtitles.filter(x => x.subtitle_id !== delId);
     if(Array.isArray(S.ds.choice_sets)){
       S.ds.choice_sets = S.ds.choice_sets.filter(c => c.anchor_subtitle_id !== delId);
     }
+    ensureSortedDs(S.ds, false);
     S.idx = Math.max(0, Math.min(S.idx, S.ds.subtitles.length - 1));
+    S.curId = (S.ds.subtitles[S.idx] && S.ds.subtitles[S.idx].subtitle_id) || '';
     S.editing = false;
     S.dirty++;
     saveState();
     toast('대사 삭제됨');
     render();
   };
-  if(document.getElementById('goBattle')) document.getElementById('goBattle').onclick = () => openBattleSheet(it);
   if(document.getElementById('goChoice')) document.getElementById('goChoice').onclick = () => openChoiceSheet(it);
   if(document.getElementById('eCancel')) document.getElementById('eCancel').onclick = () => { S.editing=false; render(); };
   if(document.getElementById('bRuby')){
@@ -499,24 +585,45 @@ function render(){
     document.getElementById('cPick').onchange = e => applyCol(e.target.value);
   }
   if(document.getElementById('eSave')) document.getElementById('eSave').onclick = () => {
-    const oldSpk = (it.speaker_name||'').trim();
-    const newSpk = document.getElementById('eSpk').value.trim();
+    const rawDisp = document.getElementById('eSpkDisp').value.trim();
+    const rawVoice = document.getElementById('eSpkVoice').value.trim();
+    const effVoice = rawVoice || rawDisp;
+    const effDisp = rawDisp || rawVoice;
     it.provenance = Object.assign({}, it.provenance||{});
-    if(oldSpk && /^[?？]+$/.test(oldSpk) && newSpk && !/^[?？]+$/.test(newSpk)){
-      it.provenance.original_speaker = it.provenance.original_speaker || oldSpk;
+    delete it.provenance.original_speaker;
+    if(effDisp && effVoice && effDisp !== effVoice){
+      it.provenance.display_speaker = effDisp;
+    } else {
+      delete it.provenance.display_speaker;
     }
-    it.speaker_name = newSpk || null;
+    it.speaker_name = effVoice || null;
+    if(it.speaker_name){
+      if(!Array.isArray(S.ds.speakers)) S.ds.speakers = [];
+      let foundSp = S.ds.speakers.find(x => x && x.name === it.speaker_name);
+      if(!foundSp){
+        const sid = isMaskedSpeaker(it.speaker_name) ? 'spk_mystery' : ('spk_m_' + Date.now().toString(36) + Math.random().toString(36).slice(2,6));
+        foundSp = {speaker_id: sid, name: it.speaker_name, aliases: [], source_video_ids: it.video_id ? [it.video_id] : []};
+        S.ds.speakers.push(foundSp);
+      } else if(it.video_id && (!Array.isArray(foundSp.source_video_ids) || !foundSp.source_video_ids.includes(it.video_id))){
+        if(!Array.isArray(foundSp.source_video_ids)) foundSp.source_video_ids = [];
+        foundSp.source_video_ids.push(it.video_id);
+      }
+      it.speaker_id = foundSp.speaker_id;
+    } else {
+      it.speaker_id = null;
+    }
     const newTxt = document.getElementById('eTxt').value.trim();
     if(newTxt){
       it.corrected_text = newTxt;
       it.correction_status = 'auto_applied';
     }
+    // 수정 저장만으로는 verification_status를 verified_human으로 자동 전환하지 않는다.
     it.provenance.updated_at = new Date().toISOString();
     it.provenance.updated_by = 'mobile';
     S.dirty++; S.editing=false; saveState(); toast('로컬에 저장됨'); render();
   };
-  document.getElementById('dPrev').onclick = () => { if(S.idx>0){ S.idx--; S.editing=false; render(); } };
-  document.getElementById('dNext').onclick = () => { if(S.idx<subs.length-1){ S.idx++; S.editing=false; render(); } };
+  document.getElementById('dPrev').onclick = () => { if(S.idx>0){ S.idx--; S.curId=(subs[S.idx]&&subs[S.idx].subtitle_id)||''; S.editing=false; saveMetaOnly(); render(); } };
+  document.getElementById('dNext').onclick = () => { if(S.idx<subs.length-1){ S.idx++; S.curId=(subs[S.idx]&&subs[S.idx].subtitle_id)||''; S.editing=false; saveMetaOnly(); render(); } };
   document.getElementById('dHold').onclick = () => {
     it.verification_status = 'pending_review';
     it.provenance = Object.assign({}, it.provenance||{}, {reviewed_by:'human', updated_at:new Date().toISOString(), updated_by:'mobile'});
@@ -526,66 +633,12 @@ function render(){
     it.verification_status = 'verified';
     if(it.correction_status === 'pending_review'){ it.correction_status='none'; it.corrected_text=null; }
     it.provenance = Object.assign({}, it.provenance||{}, {reviewed_by:'human', updated_at:new Date().toISOString(), updated_by:'mobile'});
-    S.dirty++; saveState(); toast('수동 완료 ✓ · 동기화 중...');
+    S.dirty++;
     if(S.idx < subs.length-1) S.idx++;
+    S.curId = (subs[S.idx] && subs[S.idx].subtitle_id) || '';
+    saveState(); toast('수동 완료 ✓ · 동기화 중...');
     render();
     silentPushGh('수동 검토 완료');
-  };
-}
-
-function openBattleSheet(it){
-  if(!S.ds) return;
-  if(!Array.isArray(S.ds.battle_scenes)) S.ds.battle_scenes = [];
-  const existing = getBattleFor(it);
-  const subs = getSubs();
-  const bg = document.createElement('div'); bg.className='modal-bg';
-  if(existing){
-    bg.innerHTML = `<div class="sheet">
-      <div style="display:flex;justify-content:space-between;align-items:center"><b>전투 장면 관리</b><button class="btn sm" id="bClose">닫기</button></div>
-      <div style="font-size:13px;color:var(--mute);margin-top:8px">현재 대사는 전투 장면에 포함되어 있습니다.${existing.label?` (${esc(existing.label)})`:''}</div>
-      <div style="display:flex;gap:8px;margin-top:12px">
-        <button class="btn bad" id="bRemove" style="flex:1">전투 지정 해제</button>
-      </div>
-    </div>`;
-    document.body.appendChild(bg);
-    bg.onclick = e => { if(e.target===bg) bg.remove(); };
-    bg.querySelector('#bClose').onclick = () => bg.remove();
-    bg.querySelector('#bRemove').onclick = () => {
-      S.ds.battle_scenes = S.ds.battle_scenes.filter(b => b.scene_id !== existing.scene_id);
-      S.dirty++; saveState(); toast('전투 지정 해제됨'); bg.remove(); render();
-    };
-    return;
-  }
-  const endOpts = subs.slice(S.idx, Math.min(subs.length, S.idx + 15)).map((x,k) =>
-    `<option value="${esc(x.subtitle_id)}">#${(x.order??(S.idx+k))+1} ${esc((getText(x)||'').slice(0,22))}</option>`
-  ).join('');
-  bg.innerHTML = `<div class="sheet">
-    <div style="display:flex;justify-content:space-between;align-items:center"><b>전투 지정</b><button class="btn sm" id="bClose">닫기</button></div>
-    <div style="font-size:12px;color:var(--mute);margin-top:8px">시작: #${(it.order??S.idx)+1} ${esc((getText(it)||'').slice(0,28))}</div>
-    <label style="font-size:12px;color:var(--mute);display:block;margin-top:10px">끝 대사 선택</label>
-    <select id="bEnd" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px;margin-top:4px">${endOpts}</select>
-    <input id="bLabel" placeholder="전투 메모/이름 (선택)">
-    <div style="display:flex;gap:8px;margin-top:12px">
-      <button class="btn pri" id="bSave" style="flex:1">전투 지정 저장</button>
-    </div>
-  </div>`;
-  document.body.appendChild(bg);
-  bg.onclick = e => { if(e.target===bg) bg.remove(); };
-  bg.querySelector('#bClose').onclick = () => bg.remove();
-  bg.querySelector('#bSave').onclick = () => {
-    const endId = bg.querySelector('#bEnd').value;
-    const endSub = subs.find(x => x.subtitle_id === endId) || it;
-    S.ds.battle_scenes.push({
-      scene_id: 'bat_m_' + Date.now(),
-      video_id: it.video_id || '',
-      start_subtitle_id: it.subtitle_id,
-      end_subtitle_id: endId,
-      start_time: Number(it.start_time)||0,
-      end_time: Number(endSub.end_time||endSub.start_time)||0,
-      label: bg.querySelector('#bLabel').value.trim(),
-      provenance: {updated_by:'mobile', updated_at:new Date().toISOString()}
-    });
-    S.dirty++; saveState(); toast('전투 지정 완료'); bg.remove(); render();
   };
 }
 
@@ -790,7 +843,27 @@ function subSig(sub){
   if(!sub) return '__NONE__';
   const p = Object.assign({}, sub.provenance||{});
   delete p.updated_at; delete p.updated_by;
-  return JSON.stringify({o:sub.order, st:sub.start_time, ot:sub.original_text, ct:sub.corrected_text, sp:sub.speaker_name, vs:sub.verification_status, p});
+  const sp = sub.speaker_name ?? null;
+  const rawDisp = p.display_speaker;
+  const rawOrig = p.original_speaker;
+  delete p.display_speaker; delete p.original_speaker;
+  const effDisp = (rawDisp != null && String(rawDisp).trim() !== '')
+    ? String(rawDisp).trim()
+    : ((rawOrig != null && String(rawOrig).trim() !== '') ? String(rawOrig).trim() : '');
+  const curVoice = String(sp || '').trim();
+  const ds = (effDisp && effDisp !== curVoice) ? effDisp : '';
+  return JSON.stringify({
+    o: sub.order,
+    st: sub.start_time,
+    et: sub.end_time,
+    ot: sub.original_text,
+    ct: sub.corrected_text,
+    sp,
+    ds,
+    vs: sub.verification_status,
+    cs: sub.correction_status,
+    p
+  });
 }
 function mergePendingConflicts(existing, incoming){
   const map = new Map();
@@ -817,12 +890,11 @@ function buildUploadKeepingRemote(merged, conflicts){
   cmap.forEach((c, id) => {
     if(!seen.has(id) && c.remote != null) out.push(c.remote);
   });
-  out.sort((a,b) => (Number(a.order ?? 1e9) - Number(b.order ?? 1e9)) || (Number(a.start_time||0) - Number(b.start_time||0)));
-  upload.subtitles = out;
+  upload.subtitles = sortSubs(out);
   return upload;
 }
 function merge3(local, remote, base){
-  if(!local) return {merged:remote, conflicts:[]};
+  if(!local) return {merged: ensureSortedDs(JSON.parse(JSON.stringify(remote)), false), conflicts:[]};
   const lMap = new Map((local.subtitles||[]).map(x=>[x.subtitle_id,x]));
   const rMap = new Map((remote.subtitles||[]).map(x=>[x.subtitle_id,x]));
   const bMap = new Map(((base&&base.subtitles)||[]).map(x=>[x.subtitle_id,x]));
@@ -880,13 +952,17 @@ function merge3(local, remote, base){
     return res;
   };
   const outIds = new Set(out.map(x => x.subtitle_id));
+  const remoteDbName = (remote && typeof remote.db_name === 'string' && remote.db_name.trim()) ? remote.db_name.trim() : '';
+  const localDbName = (local && typeof local.db_name === 'string' && local.db_name.trim()) ? local.db_name.trim() : '';
+  const mergedDbName = remoteDbName || localDbName;
   const merged = Object.assign({}, local, {
-    subtitles: out,
+    subtitles: sortSubs(out),
     videos: mergeById('videos', 'video_id'),
     speakers: mergeById('speakers', 'speaker_id'),
     battle_scenes: mergeById('battle_scenes', 'scene_id'),
     choice_sets: mergeById('choice_sets', 'choice_set_id').filter(c => !c.anchor_subtitle_id || outIds.has(c.anchor_subtitle_id))
   });
+  if(mergedDbName) merged.db_name = mergedDbName;
   return {merged, conflicts};
 }
 
@@ -899,7 +975,7 @@ function openSyncSheet(){
     <input id="cBranch" placeholder="브랜치 (기본: main)" value="${esc(S.cfg.branch||'main')}">
     <div style="display:flex;gap:6px;margin-top:8px;align-items:center">
       <select id="cPathSel" style="flex:1;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:13px">
-        ${S.paths.map(p => `<option value="${esc(p)}" ${p===normPath(S.cfg.path)?'selected':''}>${esc(dbLabel(p))} (${esc(p)})</option>`).join('')}
+        ${S.paths.map(p => `<option value="${esc(p)}" ${p===normPath(S.cfg.path)?'selected':''}>${esc(dbLabelForPath(p))} (${esc(p)})</option>`).join('')}
       </select>
       <button class="btn sm" id="mListDb" type="button">DB 목록</button>
     </div>
@@ -928,7 +1004,7 @@ function openSyncSheet(){
       const idx = Number(btn.dataset.i);
       const b = list[idx];
       if(!b || !confirm(`${b.ts.replace('T',' ').slice(0,16)} (${b.reason}) 백업으로 복원할까요?`)) return;
-      S.ds = JSON.parse(JSON.stringify(b.ds));
+      S.ds = ensureSortedDs(JSON.parse(JSON.stringify(b.ds)), true);
       S.dirty++; saveState(); render();
       toast('백업에서 복원됨'); bg.remove();
     });
@@ -952,7 +1028,7 @@ function openSyncSheet(){
     cPath.value = sel.value;
     switchDbPath(sel.value);
     const m = loadDbMeta(sel.value);
-    msg.innerHTML = `<span style="color:var(--ok)">DB 전환됨: <b>${esc(dbLabel(sel.value))}</b>${m.count ? ` (캐시 ${m.count}건)` : ' — 아래 [받아오기 · 병합]을 누르세요'}</span>`;
+    msg.innerHTML = `<span style="color:var(--ok)">DB 전환됨: <b>${esc(dbLabelForPath(sel.value))}</b>${m.count ? ` (캐시 ${m.count}건)` : ' — 아래 [받아오기 · 병합]을 누르세요'}</span>`;
   };
   bg.querySelector('#mListDb').onclick = async () => {
     try{
@@ -962,7 +1038,7 @@ function openSyncSheet(){
       if(!found.length){ msg.textContent = 'profiles/ 폴더가 없거나 비어 있습니다.'; return; }
       found.forEach(p => { if(!S.paths.includes(p)) S.paths.push(p); });
       saveState();
-      sel.innerHTML = S.paths.map(p => `<option value="${esc(p)}" ${p===normPath(S.cfg.path)?'selected':''}>${esc(dbLabel(p))} (${esc(p)})</option>`).join('');
+      sel.innerHTML = S.paths.map(p => `<option value="${esc(p)}" ${p===normPath(S.cfg.path)?'selected':''}>${esc(dbLabelForPath(p))} (${esc(p)})</option>`).join('');
       msg.innerHTML = `<span style="color:var(--ok)">DB ${found.length}개를 찾았어요. 위 드롭다운에서 선택하세요.</span>`;
     }catch(err){
       msg.innerHTML = `<span style="color:#ff7b72">${esc(friendlyFetchErr(err))}</span>`;
@@ -985,23 +1061,31 @@ function openSyncSheet(){
       }
       await saveBackupSnapshot('병합 전 백업', true);
       const {merged, conflicts: newConflicts} = merge3(S.ds, remote, S.base);
+      if(typeof remote.db_name === 'string' && remote.db_name.trim()){
+        merged.db_name = remote.db_name.trim();
+      }
       const conflicts = mergePendingConflicts(S.pendingConflicts, newConflicts);
-      S.ds = merged; S.cfg.base_sha = sha || '';
+      S.ds = ensureSortedDs(merged, true); S.cfg.base_sha = sha || '';
       if(!conflicts.length){
         S.pendingConflicts = [];
-        S.base = JSON.parse(JSON.stringify(merged));
+        S.base = JSON.parse(JSON.stringify(S.ds));
         S.dirty = 0; S.remoteChanged = false; S.cfg.last_synced_at = new Date().toISOString();
-        saveState(); render(); toast(`동기화 완료 · ${merged.subtitles.length.toLocaleString()}건`); bg.remove();
+        saveState(); render(); toast(`동기화 완료 · ${S.ds.subtitles.length.toLocaleString()}건`); bg.remove();
         return;
       }
       S.pendingConflicts = conflicts;
       saveState(); render();
       const picks = {};
       conflicts.forEach(c => picks[c.id]='local');
+      const fmtConfSide = sub => {
+        if(!sub) return '<span style="color:#ff7b72">삭제됨</span>';
+        const sp = formatSpeakerText(sub);
+        return (sp ? `[${esc(sp)}] ` : '') + esc(getText(sub));
+      };
       msg.innerHTML = `<div style="color:#e3b341;font-weight:700">충돌 ${conflicts.length}건 — 사용할 쪽을 고르세요</div>` +
         conflicts.map(c => `<div class="conflict-card" data-cid="${esc(c.id)}">
-          <div><b>폰:</b> ${c.local ? esc(getText(c.local)) : '<span style="color:#ff7b72">삭제됨</span>'}</div>
-          <div><b>PC:</b> ${c.remote ? esc(getText(c.remote)) : '<span style="color:#ff7b72">삭제됨</span>'}</div>
+          <div><b>폰:</b> ${fmtConfSide(c.local)}</div>
+          <div><b>PC:</b> ${fmtConfSide(c.remote)}</div>
           <div style="display:flex;gap:6px;margin-top:6px">
             <button class="btn sm pri pk" data-s="local" style="flex:1">${c.local?'폰 유지':'삭제 유지'}</button>
             <button class="btn sm pk" data-s="remote" style="flex:1">${c.remote?'PC 반영':'삭제 반영'}</button>
@@ -1025,6 +1109,7 @@ function openSyncSheet(){
             else subs.push(c.remote);
           }
         });
+        ensureSortedDs(S.ds, true);
         S.pendingConflicts = [];
         S.base = JSON.parse(JSON.stringify(S.ds));
         S.cfg.last_synced_at = new Date().toISOString();
@@ -1053,7 +1138,7 @@ function openSyncSheet(){
             uploadDs = buildUploadKeepingRemote(merged, conflicts);
             S.pendingConflicts = mergePendingConflicts(S.pendingConflicts, conflicts);
           }
-          S.ds = merged; S.cfg.base_sha = rSha || '';
+          S.ds = ensureSortedDs(merged, true); S.cfg.base_sha = rSha || '';
           autoMerged = true;
           r = await ghPushRaw(uploadDs, rSha || null);
           if(!r.conflict){
@@ -1101,7 +1186,7 @@ async function silentPushGh(reason='자동 동기화'){
           uploadDs = buildUploadKeepingRemote(merged, conflicts);
           S.pendingConflicts = mergePendingConflicts(S.pendingConflicts, conflicts);
         }
-        S.ds = merged; S.cfg.base_sha = rSha || '';
+        S.ds = ensureSortedDs(merged, true); S.cfg.base_sha = rSha || '';
         autoMerged = true;
         r = await ghPushRaw(uploadDs, rSha || null);
         if(!r.conflict){
@@ -1150,7 +1235,7 @@ document.getElementById('jumpBtn').onclick = () => {
   const subs = getSubs();
   const i = subs.findIndex(x => effStatus(x) !== 'verified_human');
   if(i < 0){ toast('모든 대사 검토 완료!'); return; }
-  S.idx=i; S.view='card'; S.editing=false; toast(`#${i+1} 미검토 대사로 이동`); render();
+  S.idx=i; S.curId=(subs[i]&&subs[i].subtitle_id)||''; S.view='card'; S.editing=false; saveMetaOnly(); toast(`#${dispOrderNum(subs[i], i)} 미검토 대사로 이동`); render();
 };
 document.getElementById('wsBtn').onclick = () => { S.showSpaces=!S.showSpaces; try{localStorage.setItem('hsr_show_spaces_v1', JSON.stringify(S.showSpaces));}catch(_){} render(); };
 document.getElementById('syncBtn').onclick = openSyncSheet;
