@@ -1,4 +1,4 @@
-const CACHE_NAME = 'hsr-mobile-db-v11';
+const CACHE_NAME = 'hsr-mobile-db-v12';
 const APP_SHELL = [
   './',
   './index.html',
